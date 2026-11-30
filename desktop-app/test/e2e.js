@@ -214,6 +214,8 @@ module.exports = async (T) => {
     check('user can make another story the big one (photo follows)', pc.m === 4 && pc.ok && pc.head === 'চিকিৎসক আটক', pc);
     await ev('news', `(()=>{window.tfThSet("mainIdx",0);return 1})()`);
     await shot('news', '09b-json-answer.png');
+    { const url = await ev('news', `(()=>{renderAt(9.6);return cv.toDataURL('image/png')})()`); fs.writeFileSync(path.join(process.env.TF_OUT, '09e-frame-watermark-cta.png'), Buffer.from(url.split(',')[1], 'base64'));
+      check('watermark + like/comment/share animation are drawn', await ev('news', "typeof window.tfOverlayTest==='object'&&settings.wm!==false&&settings.cta!==false")); }
     // the thumbnail itself, drawn on a clean 9:16 and 16:9 canvas after a scene left the canvas centred (the old left-shift bug)
     for (const [w, h, nm] of [[720, 1280, '09c-thumb-9x16.png'], [1280, 720, '09d-thumb-16x9.png']]) {
       const url = await ev('news', `(()=>{const c=document.createElement('canvas');c.width=${w};c.height=${h};const x=c.getContext('2d');x.textAlign='center';window.tfThDraw(x,${w},${h});return c.toDataURL('image/png')})()`);

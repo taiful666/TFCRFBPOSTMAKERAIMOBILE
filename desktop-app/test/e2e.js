@@ -171,6 +171,31 @@ module.exports = async (T) => {
     s = await until(async () => { const x = await newsState(); return x.scenes > 0 ? x : null; }, 10000) || await newsState();
     await shot('news', '09-bulletin.png');
     check('Gemini answer for 5 news builds the video', s.scenes > 0, s.scenes);
+    // Gemini answers in JSON (with ``` fences) must be understood: never raw JSON as scene text
+    await ev('news', `(()=>{const st=['ক্রিকেটে বাংলাদেশের জয়','ডলারের দাম বাড়ল','রামগঞ্জে গয়না লুট','চিকিৎসক গ্রেপ্তার','থানা ছাড়লেন ওসি'];
+      const script=st.map(t=>'# '+t+'\\n'+t+' নিয়ে বিস্তারিত খবর। প্রশ্ন: আপনি কী মনে করেন? কমেন্টে জানান।').join('\\n\\n');
+      const j={script,ticker:['এক','দুই'],thumb:{mainIdx:3,main:'২ হাজার ভরি গয়না লুট',hl:'গয়না',tag:'বড় খবর',lines:{'1':'টাইগারদের জয়','2':'ডলার চড়া','3':'গয়না লুট','4':'চিকিৎসক আটক','5':'ওসির বিদায়'}}};
+      const a=document.getElementById('wrAns');a.value='\u0060\u0060\u0060json\\n'+JSON.stringify(j,null,1)+'\\n\u0060\u0060\u0060';a.dispatchEvent(new Event('input'));document.getElementById('wrApplyW').click();return 1})()`);
+    await sleep(1500);
+    const jr = await ev('news', `(()=>{const bad=scenes.filter(x=>/[{}]|"script"|"title"/.test(x.text||''));return JSON.stringify({n:scenes.length,bad:bad.length,first:(document.getElementById('script').value||'').slice(0,20)})})()`).then(JSON.parse);
+    check('Gemini JSON answer (in ``` fences) builds clean scenes', jr.n > 5 && jr.bad === 0 && !/^\s*[{`]/.test(jr.first), jr);
+    await sleep(1500);
+    const pb = await ev('news', `(()=>{const out={wrong:0,withPic:0};scenes.forEach(sc=>{if(sc.special||sc.isChapter)return;let im=null;try{im=scImg(sc);}catch(e){}if(!im)return;const gi=GALLERY.findIndex(g=>g.img===im);if(gi<0)return;out.withPic++;if(!galleryFor(sc).includes(gi))out.wrong++;});
+      const st=window.tfThStories(),d=window.tfThData();out.main=d.mainIdx;out.mainPicOk=d.main===(st[d.mainIdx-1]&&st[d.mainIdx-1].pic);
+      const others=st.filter(x=>x.n!==d.mainIdx);out.itemsOk=d.itemPics.every((p,i)=>p===(others[i]&&others[i].pic));out.head=d.head;out.items=d.items;return JSON.stringify(out)})()`).then(JSON.parse);
+    check('every scene photo belongs to its own news', pb.wrong === 0 && pb.withPic > 0, pb);
+    check('thumbnail big story uses ITS OWN photo (AI picked story 3)', pb.main === 3 && pb.mainPicOk && pb.head.includes('গয়না'), pb);
+    check('thumbnail small stories: line and photo are the same story', pb.itemsOk && pb.items[0] === 'টাইগারদের জয়' && pb.items[2] === 'চিকিৎসক আটক', pb);
+    await ev('news', `(()=>{window.tfThSet("mainIdx",4);return 1})()`);
+    const pc = await ev('news', `(()=>{const st=window.tfThStories(),d=window.tfThData();return JSON.stringify({m:d.mainIdx,ok:d.main===st[3].pic,head:d.head})})()`).then(JSON.parse);
+    check('user can make another story the big one (photo follows)', pc.m === 4 && pc.ok && pc.head === 'চিকিৎসক আটক', pc);
+    await ev('news', `(()=>{window.tfThSet("mainIdx",0);return 1})()`);
+    await shot('news', '09b-json-answer.png');
+    // the thumbnail itself, drawn on a clean 9:16 and 16:9 canvas after a scene left the canvas centred (the old left-shift bug)
+    for (const [w, h, nm] of [[720, 1280, '09c-thumb-9x16.png'], [1280, 720, '09d-thumb-16x9.png']]) {
+      const url = await ev('news', `(()=>{const c=document.createElement('canvas');c.width=${w};c.height=${h};const x=c.getContext('2d');x.textAlign='center';window.tfThDraw(x,${w},${h});return c.toDataURL('image/png')})()`);
+      fs.writeFileSync(path.join(process.env.TF_OUT, nm), Buffer.from(url.split(',')[1], 'base64'));
+    }
     const p2 = await T.autosaveNews();
     check('project 2 saved with its photos', p2 && fs.existsSync(path.join(T.projDir(), p2 + '.media', 'manifest.json')) && JSON.parse(fs.readFileSync(path.join(T.projDir(), p2 + '.media', 'manifest.json'))).gallery.length === 5, p2);
 
@@ -286,6 +311,8 @@ module.exports = async (T) => {
       const dl = path.join(app.getPath('downloads'), 'TF Media Studio');
       const had = fs.existsSync(dl) ? fs.readdirSync(dl).filter((f) => f.endsWith('.mp4')).length : 0;
       ev('news', 'exportVideo()', 5000).catch(() => {});
+      check('review screen shows before export', await until(() => ev('news', "!!document.querySelector('#tfRev .row')"), 15000));
+      await ev('news', "(()=>{const b=document.querySelector('#tfRev [data-a=ok]');if(b)b.click();return 1})()");
       const got = await until(() => fs.existsSync(dl) && fs.readdirSync(dl).filter((f) => f.endsWith('.mp4')).length > had, 420000, 1000);
       const f = got && fs.readdirSync(dl).filter((x) => x.endsWith('.mp4')).map((x) => path.join(dl, x))[0];
       check('video export makes an MP4', !!f && fs.statSync(f).size > 50000, f);

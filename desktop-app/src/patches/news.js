@@ -173,6 +173,12 @@
       }
     }
     exportVideo = async function () {
+      // Review first (headline next to its photo). Nothing is exported unless the user confirms.
+      if (scenes.length && !window.__tfRevOK && typeof window.tfReview === 'function') { let go = false; try { go = await window.tfReview(); } catch (e) { go = true; } if (!go) return; }
+      window.__tfRevOK = true;
+      try { return await exportInner.apply(this, arguments); } finally { window.__tfRevOK = false; }
+    };
+    const exportInner = async function () {
       if (!scenes.length || !R || !X() || GALLERY.some((g) => g.kind === 'video')) return _exp.apply(this, arguments);
       let ok = false; try { ok = await R.available(); } catch (e) {}
       if (!ok) return _exp.apply(this, arguments);

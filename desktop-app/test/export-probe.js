@@ -7,7 +7,7 @@ module.exports = async (T) => {
   await views.home.webContents.executeJavaScript("document.querySelector('[data-k=video]').click()");
   await sleep(6000);
   await ev(`(()=>{document.getElementById('tfStart')&&document.getElementById('tfStart').remove();const s=document.getElementById('script');s.value='# পরীক্ষার খবর\\nএটা একটা ছোট পরীক্ষা।\\nভিডিও ঠিকমতো তৈরি হচ্ছে কিনা দেখা হচ্ছে।';s.dispatchEvent(new Event('input'));build(false);settings.res=720;try{setRes(720)}catch(e){};return total})()`).then((t) => console.log('total sec', t));
-  const t0 = Date.now(); ev('exportVideo()').catch((e) => console.log('exp err', e.message));
+  const t0 = Date.now(); ev('(window.__tfRevOK=true,exportVideo())').catch((e) => console.log('exp err', e.message));
   const dl = app.getPath('downloads');
   for (let i = 0; i < 100; i++) {
     await sleep(3000);

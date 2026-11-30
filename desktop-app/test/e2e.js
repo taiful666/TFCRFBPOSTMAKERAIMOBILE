@@ -202,6 +202,19 @@ module.exports = async (T) => {
     check('"হুবহু" script also gets varied engagement lines', eng.n >= 2, eng);
     check('the date is today automatically', eng.date, eng);
     check('Gemini JSON answer (in ``` fences) builds clean scenes', jr.n > 5 && jr.bad === 0 && !/^\s*[{`]/.test(jr.first), jr);
+    // the opening headlines carry no number; numbers start with the detailed news
+    const nb = await ev('news', `JSON.stringify((()=>{const head=scenes.filter(s=>s.headBlock&&!s.special);const det=scenes.filter(s=>s.isChapter&&!s.special&&!s.headBlock);return {head:head.length,headNos:head.map(s=>s.chapterNo||0),first:det[0]&&det[0].chapterNo,second:det[1]&&det[1].chapterNo}})())`).then(JSON.parse);
+    check('opening headlines show no number; detailed news count from 1', nb.head > 0 && nb.headNos.every((x) => x === 0) && nb.first === 1 && nb.second === 2, nb);
+    const cap = await ev('news', `(()=>{const sc={text:'জামালপুরের সরিষাবাড়ীতে দাঁড়িয়ে থাকা যমুনা এক্সপ্রেস ট্রেনে আগুন দেওয়া হয়েছে, এতে ছয়টি বগি পুড়ে গেছে। ফায়ার সার্ভিস দুই ঘণ্টার চেষ্টায় আগুন নিয়ন্ত্রণে আনে।',dur:8};return JSON.stringify([window.tfCapAt(sc,1).s,window.tfCapAt(sc,7).s])})()`).then(JSON.parse);
+    check('on-screen text is always a whole sentence', /বগি পুড়ে গেছে।$/.test(cap[0]) && /নিয়ন্ত্রণে আনে।$/.test(cap[1]), cap);
+    check('AI prompt asks for one complete sentence per scene', await ev('news', "/ON-SCREEN TEXT/.test(window.tfAppPrompt('পরীক্ষা'))"));
+    await ev('news', 'window.tfThumbEditor();1'); await sleep(300);
+    check('thumbnail can be edited from the preview (big + small stories)', await ev('news', "!!document.querySelector('#tfThEd .tfThBig canvas')&&document.querySelectorAll('#tfThEd .tfThRow').length>=1&&!!document.querySelector('#tfThEd [data-a=title]')"));
+    await shot('news', '09n-thumb-quick-editor.png');
+    await ev('news', "(()=>{const t=document.querySelector('#tfThEd [data-a=close]');if(t)t.click();window.tfMediaEditor(0);return 1})()"); await sleep(300);
+    check('pictures / videos of a news can be added from the preview', await ev('news', "!!document.querySelector('#tfMed [data-a=add]')&&document.querySelectorAll('#tfMed .m').length>=1"));
+    await shot('news', '09o-media-editor.png');
+    await ev('news', "(()=>{const t=document.querySelector('#tfMed [data-a=close]');if(t)t.click();return 1})()");
     await sleep(1500);
     const pb = await ev('news', `(()=>{const out={wrong:0,withPic:0};scenes.forEach(sc=>{if(sc.special||sc.isChapter)return;let im=null;try{im=scImg(sc);}catch(e){}if(!im)return;const gi=GALLERY.findIndex(g=>g.img===im);if(gi<0)return;out.withPic++;if(!galleryFor(sc).includes(gi))out.wrong++;});
       const st=window.tfThStories(),d=window.tfThData();out.main=d.mainIdx;out.mainPicOk=d.main===(st[d.mainIdx-1]&&st[d.mainIdx-1].pic);
@@ -359,6 +372,19 @@ module.exports = async (T) => {
     check('pasted link is added to the picked-news panel', await until(() => ev('home', "document.querySelectorAll('#bl .bi').length===1"), 20000), await ev('home', "document.getElementById('bl').innerText.slice(0,200)"));
     await ev('home', `(()=>{document.getElementById('ownT').value='আমাদের এলাকায় নতুন সেতু চালু হয়েছে। হাজারো মানুষ উপকৃত হবেন বলে জানিয়েছেন স্থানীয়রা।';document.getElementById('ownAdd').click();return 1})()`);
     check('own writing is added to the panel', await until(() => ev('home', "document.querySelectorAll('#bl .bi').length===2&&/নিজের লেখা/.test(document.getElementById('bl').innerText)"), 5000));
+    // more pictures for a picked news, right in the panel (a picture made smaller, plus a video file copied from disk)
+    {
+      const b64 = fs.readFileSync(path.join(__dirname, 'fixtures', 'p4.jpg')).toString('base64');
+      let vid = ''; try { const ff = require(path.join(__dirname, '..', 'node_modules', 'ffmpeg-static')); vid = path.join(OUT, 'clip.mp4'); require('child_process').spawnSync(ff, ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25', '-t', '2', '-pix_fmt', 'yuv420p', vid]); if (!fs.existsSync(vid)) vid = ''; } catch (e) { vid = ''; }
+      const l0 = T.basket[0].link;
+      const ar = await ev('home', `(async()=>{const bin=atob('${b64}');const u8=new Uint8Array(bin.length);for(let k=0;k<bin.length;k++)u8[k]=bin.charCodeAt(k);
+        const L=[{kind:'image',type:'image/jpeg',data:u8,thumb:'',name:'extra'}];${vid ? `L.push({kind:'video',path:${JSON.stringify(vid)},thumb:'',name:'clip.mp4'});` : ''}
+        return JSON.stringify(await tfBasket.add(${JSON.stringify(l0)},L))})()`).then(JSON.parse);
+      check('pictures and a video can be added to a picked news in the panel', ar.ok && T.basket[0].media.length === (vid ? 2 : 1), { ar, media: T.basket[0].media });
+      await ev('home', "document.querySelector('#bl .bi .pic').click()"); await sleep(300);
+      check('the panel shows the news picture and opens all its pictures / videos', await ev('home', "document.querySelectorAll('#bl .bi.op .tl').length>=2&&!!document.querySelector('#bl .bi.op [data-a=add]')"));
+      await shot('home', '15b-panel-media.png');
+    }
     await shot('home', '15-home-sources-panel.png');
     await ev('home', "(()=>{document.getElementById('setB').click();return 1})()"); await sleep(400);
     await ev('home', "(()=>{document.getElementById('k_gemini').value='AIzaTESTKEY123456';document.querySelector('#setOv [data-key=gemini]').click();return 1})()");
@@ -377,6 +403,7 @@ module.exports = async (T) => {
     check('শর্টস ভিডিও with picked news: 9:16 project holding both news', /সেতু/.test(sp.raw) && sp.raw.includes(STORIES[2][1]) && (await ev('news', 'settings.aspect')) === '9:16', { raw: String(sp.raw).slice(0, 200) });
     check('API key from home reached the editor', (await ev('news', "localStorage.getItem('tfx_gkey')||''")) === 'AIzaTESTKEY123456');
     check('picked-news panel is empty after making the video', T.basket.length === 0, T.basket.length);
+    check('the added pictures / video go into the video with their news', await until(() => ev('news', "(()=>{const G=settings.newsGroups||[];const n=GALLERY.filter(g=>g.group&&g.group===G[0]).length;return n>=2&&GALLERY.some(g=>g.kind==='video')})()"), 20000), await ev('news', "JSON.stringify(GALLERY.map(g=>[g.kind,g.group]))"));
 
     /* 13. fast export (FFmpeg) of a short video in this project */
     if (!process.env.TF_SKIP_EXPORT) {

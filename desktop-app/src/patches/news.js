@@ -19,7 +19,8 @@
     };
   } catch (e) {}
 
-  // 3) News numbers: headlines count 1, 2, 3 … one by one; then the full stories count 1, 2, 3 … again.
+  // 3) News numbers: the opening headlines ("এই মুহূর্তের প্রধান শিরোনাম" … "এবার বিস্তারিত") carry NO number;
+  //    the numbers 1, 2, 3 … start with the detailed news.
   try {
     const _l = layout;
     layout = function () {
@@ -29,10 +30,10 @@
         scenes.forEach(sc => {
           if (sc.special) return;
           if (sc.isChapter) {
-            if (isHeadSc(sc)) { inHead = true; hk = 0; sc.chapterNo = 1; return; }
+            if (isHeadSc(sc)) { inHead = true; hk = 0; sc.chapterNo = 0; return; }
             inHead = false; news++; sc.chapterNo = news; return;
           }
-          if (inHead) { sc.chapterNo = /এবার বিস্তারিত|বিস্তারিত খবর/.test(sc.text) ? 1 : ++hk; return; }
+          if (inHead) { sc.chapterNo = 0; return; }
           sc.chapterNo = Math.max(1, news);
         });
         if (hasHead && typeof G === 'object') G.chapters = Math.max(1, news);
@@ -63,6 +64,7 @@
     const X = () => window.TFX;
     const _exp = exportVideo;
     const sfxAt = (type, t0) => {
+      if (window.tfSfx && window.tfSfx(type, t0)) return;
       if (type === 'whoosh') noiseHit(t0, .14, .5, .34, 'bandpass', 300, 2600, 1.1);
       else if (type === 'pop') tone(520, 1150, t0, .005, .28, .1);
       else if (type === 'ding') { tone(1320, 0, t0, .005, .18, .7); tone(1980, 0, t0, .005, .08, .5); }
@@ -145,10 +147,26 @@
         if (!st || !st.ok) throw Object.assign(new Error((st && st.msg) || 'engine'), { engine: true });
         started = true;
         const t0 = performance.now(), pend = []; let chain = Promise.resolve();
+        // video clips in the library: every frame shows the exact moment of the clip (seek, then draw again)
+        const vids = GALLERY.filter((g) => g.kind === 'video' && g.img).map((g) => g.img), vStart = new Map(); let prevUsed = new Set();
+        vids.forEach((v) => { try { v.pause(); } catch (e) {} });
+        const seekV = (v, tgt) => new Promise((r) => {
+          if (Math.abs((v.currentTime || 0) - tgt) < .012 && v.readyState >= 2) return r();
+          let done = false; const end = () => { if (done) return; done = true; v.removeEventListener('seeked', end); r(); };
+          v.addEventListener('seeked', end); setTimeout(end, 800); try { v.currentTime = tgt; } catch (e) { end(); }
+        });
         for (let f = 0; f < N; f++) {
           if (cancelled) throw Object.assign(new Error('cancel'), { cancelled: true });
           T = Math.min(f / fps, Math.max(0, total - .001)); resetEv(T);
           renderAt(T);
+          if (vids.length) {
+            const used = vids.filter((v) => v._used === FRAME);
+            if (used.length) {
+              await Promise.all(used.map((v) => { if (!prevUsed.has(v)) vStart.set(v, T); const d = v.duration || 0; return seekV(v, d > 0 && isFinite(d) ? (T - vStart.get(v)) % d : 0); }));
+              renderAt(T);
+            }
+            prevUsed = new Set(used);
+          }
           // the picture is captured right now; encoding and sending run in the background while the next frame is drawn (order is kept)
           const enc = new Promise((r) => cv.toBlob(r, 'image/jpeg', .92)).then((b) => b.arrayBuffer());
           chain = chain.then(() => enc).then((b) => R.frame(b));
@@ -245,7 +263,7 @@
       try { return await exportInner(pick); } finally { window.__tfRevOK = false; }
     };
     const exportInner = async function (pick) {
-      if (!scenes.length || !R || !X() || GALLERY.some((g) => g.kind === 'video')) return _exp.apply(this, arguments);
+      if (!scenes.length || !R || !X()) return _exp.apply(this, arguments);
       let ok = false; try { ok = await R.available(); } catch (e) {}
       if (!ok) return _exp.apply(this, arguments);
       try { try { await fastExport(pick); } catch (e1) { if (e1 && (e1.cancelled || e1.engine)) throw e1; console.warn('export failed once, trying again with the safe encoder', e1); await fastExport(pick); } }

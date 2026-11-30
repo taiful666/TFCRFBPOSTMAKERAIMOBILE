@@ -1,4 +1,4 @@
-# Builds the TF Media Studio Windows app (EXE installer) on GitHub's servers.
+# Builds the TF News Studio Windows app (EXE installer) on GitHub's servers.
 # It joins TF FB Reels & Post Maker (this repo's index.html) and TF News Studio (repo TF-NEWS-STUDIO).
 # Runs by hand from the Actions tab ("Run workflow"), or when the desktop app files change.
 # The finished installer is put on the Releases page (tag: windows-latest).
@@ -68,6 +68,11 @@ jobs:
           path: desktop-app/test/out/
           if-no-files-found: ignore
 
+      - name: Give this build its version (1.7.<build number>)
+        working-directory: desktop-app
+        shell: bash
+        run: npm pkg set version="1.7.${{ github.run_number }}"
+
       - name: Build the EXE
         working-directory: desktop-app
         env:
@@ -78,7 +83,7 @@ jobs:
       - name: Keep the installer
         uses: actions/upload-artifact@v4
         with:
-          name: TF-Media-Studio-Setup
+          name: TF-News-Studio-Setup
           path: desktop-app/dist/*.exe
 
       - name: Publish on Releases page
@@ -86,8 +91,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp desktop-app/dist/TF-Media-Studio-Setup-*.exe TF-Media-Studio-Setup.exe
+          cp desktop-app/dist/TF-News-Studio-Setup-*.exe TF-News-Studio-Setup.exe
+          VER=$(node -p "require('./desktop-app/package.json').version")
+          SHA=$(sha256sum TF-News-Studio-Setup.exe | cut -d' ' -f1)
+          MSG=$(git log -1 --pretty=%s | head -c 300)
+          node -e "require('fs').writeFileSync('version.json', JSON.stringify({version:process.argv[1],sha256:process.argv[2],notes:process.argv[3]}))" "$VER" "$SHA" "$MSG"
+          cat version.json
           gh release delete windows-latest --yes --cleanup-tag || true
-          gh release create windows-latest TF-Media-Studio-Setup.exe \
-            --title "TF Media Studio (Windows)" \
-            --notes "TF News Studio + TF FB Reels & Post Maker + newspaper browser in one Windows app. Download TF-Media-Studio-Setup.exe and double-click it."
+          gh release create windows-latest TF-News-Studio-Setup.exe version.json \
+            --title "TF News Studio (Windows) $VER" \
+            --notes "TF News Studio $VER — news video + TF FB Reels & Post Maker + newspaper browser in one Windows app. Download TF-News-Studio-Setup.exe and double-click it. Installed apps update themselves from the top bar."

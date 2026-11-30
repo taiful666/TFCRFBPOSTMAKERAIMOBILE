@@ -1,5 +1,5 @@
 'use strict';
-/* TF Media Studio — main process.
+/* TF News Studio (was TF Media Studio) — main process.
    One window, three places:  খবর (mother place: live headlines + newspaper browser + basket),
    ভিডিও (TF News Studio) and পোস্ট ও রিল (TF FB Reels & Post Maker).
    Security: contextIsolation + sandbox on, no node in pages, apps served only from the bundled folder (tfapp://),
@@ -13,6 +13,10 @@ const { pathToFileURL } = require('node:url');
 const { extract, cleanUrl } = require('./extract');
 
 const SELFTEST = !app.isPackaged && process.env.TF_SELFTEST === '1'; // build checks only, never in the installed app
+const APP_NAME = 'TF News Studio';
+const OUT_DIR_NAME = 'TF News Studio';
+// The app was renamed from "TF Media Studio": keep using the SAME data folder so projects, keys and settings stay.
+if (!(SELFTEST && process.env.TF_TEST_PROFILE)) { try { app.setPath('userData', path.join(app.getPath('appData'), 'TF Media Studio')); } catch (e) {} }
 const APPS_DIR = path.join(__dirname, '..', 'apps');
 const BAR_H = 56;
 const HUB_TOP_LIVE = 52, HUB_TOP_PAPER = 100, BASKET_W = 340;
@@ -248,19 +252,62 @@ async function fetchLive(force) {
   return liveCache.data;
 }
 
-/* ---------- is a newer Windows app out? (the installer is rebuilt on every change; an old install keeps old rules) ---------- */
-const RELEASE_PAGE = 'https://github.com/taiful666/TFCRFBPOSTMAKERAIMOBILE/releases/tag/windows-latest';
+/* ---------- version + one-click update ----------
+   Every build on GitHub gets a version (1.7.<build number>) and publishes TF-News-Studio-Setup.exe + version.json
+   (version, sha256, notes) on the Releases page (tag windows-latest). The app checks at start and every 2 hours,
+   shows a small banner in the top bar, and on one click downloads, checks the SHA-256 and installs silently, then reopens.
+   Projects, keys and settings live in the user's data folder and are not touched by an update. */
+const REL_API = (SELFTEST && process.env.TF_TEST_RELEASE) || 'https://api.github.com/repos/taiful666/TFCRFBPOSTMAKERAIMOBILE/releases/tags/windows-latest';   // test release only in build checks
+let upd = { state: 'idle', version: '', notes: '', pct: 0, msg: '' }, updInfo = null;
+function verNum(v) { return String(v || '0').split(/[.-]/).slice(0, 3).map((x) => parseInt(x, 10) || 0); }
+function newer(a, b) { const x = verNum(a), y = verNum(b); for (let i = 0; i < 3; i++) { if (x[i] !== y[i]) return x[i] > y[i]; } return false; }
+function pushUpd() { if (alive(views.bar)) views.bar.webContents.send('tf:update', Object.assign({ current: app.getVersion() }, upd)); }
 async function checkUpdate() {
-  let built = 0; try { built = +JSON.parse(fs.readFileSync(path.join(APPS_DIR, 'build.json'), 'utf8')).built || 0; } catch (e) {}
-  if (!built) return;
-  const r = await net.fetch('https://api.github.com/repos/taiful666/TFCRFBPOSTMAKERAIMOBILE/releases/tags/windows-latest', { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
+  if (upd.state === 'downloading' || upd.state === 'installing') return;
+  const r = await net.fetch(REL_API, { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
   if (!r.ok) return;
-  const j = await r.json(), pub = Date.parse(j.published_at || j.created_at || '');
-  if (!pub || pub < built + 20 * 60 * 1000 || !win) return;
-  const { response } = await dialog.showMessageBox(win, { type: 'info', buttons: ['নতুন ভার্সন ডাউনলোড করুন', 'পরে'], defaultId: 0, cancelId: 1, title: 'TF Media Studio',
-    message: 'TF Media Studio-এর নতুন ভার্সন এসেছে', detail: 'আপনার কম্পিউটারের অ্যাপটি পুরোনো। নতুন সব সুবিধা ও ঠিক করা সমস্যা (ক্যাপশনের সীমা, সংবেদনশীল শব্দে স্টার, খবর বাছাই ইত্যাদি) পেতে নতুন Setup ডাউনলোড করে আবার ইনস্টল করুন — আপনার প্রজেক্ট ও সেটিংস থাকবে।' });
-  if (response === 0) shell.openExternal(RELEASE_PAGE);
+  const j = await r.json(); const assets = j.assets || [];
+  const vj = assets.find((a) => a.name === 'version.json'); const exe = assets.find((a) => /^TF-News-Studio-Setup\.exe$/i.test(a.name));
+  if (!vj || !exe) return;
+  const info = await (await net.fetch(vj.browser_download_url, { cache: 'no-store' })).json();
+  if (!info || !info.version || !/^[0-9a-f]{64}$/i.test(String(info.sha256 || ''))) return;
+  if (!newer(info.version, app.getVersion())) { if (upd.state !== 'error') { upd = { state: 'idle', version: '', notes: '', pct: 0, msg: '' }; pushUpd(); } return; }
+  updInfo = { version: String(info.version), sha256: String(info.sha256).toLowerCase(), url: exe.browser_download_url, size: exe.size || 0, notes: String(info.notes || '').slice(0, 400) };
+  upd = { state: 'available', version: updInfo.version, notes: updInfo.notes, pct: 0, msg: '' }; pushUpd();
 }
+const withTimeout = (p, ms, dflt) => Promise.race([p, new Promise((r) => setTimeout(() => r(dflt), ms))]);
+async function isExporting() {
+  try { if (!alive(views.news) || !views.news.webContents.getURL() || views.news.webContents.isLoading()) return false;
+    return !!(await withTimeout(views.news.webContents.executeJavaScript("!!(typeof exporting!=='undefined'&&exporting)", true), 2000, false)); } catch (e) { return false; } }
+async function installUpdate() {
+  if (!updInfo || upd.state === 'downloading' || upd.state === 'installing') return false;
+  if (job || await isExporting()) { upd.msg = 'ভিডিও এক্সপোর্ট চলছে — শেষ হলে আপডেট করুন'; pushUpd(); return false; }
+  const crypto = require('node:crypto');
+  const dest = path.join(app.getPath('temp'), 'TF-News-Studio-Setup-' + updInfo.version + '.exe');
+  upd = Object.assign({}, upd, { state: 'downloading', pct: 0, msg: '' }); pushUpd();
+  try {
+    const r = await net.fetch(updInfo.url, { cache: 'no-store' }); if (!r.ok || !r.body) throw new Error('download ' + r.status);
+    const total = +r.headers.get('content-length') || updInfo.size || 0; const h = crypto.createHash('sha256'); const out = fs.createWriteStream(dest);
+    let got = 0, last = 0; const rd = r.body.getReader();
+    for (;;) { const { done, value } = await rd.read(); if (done) break; const b = Buffer.from(value); h.update(b); got += b.length;
+      if (!out.write(b)) await new Promise((res) => out.once('drain', res));
+      const pct = total ? Math.floor(got / total * 100) : 0; if (pct !== last) { last = pct; upd.pct = pct; pushUpd(); } }
+    await new Promise((res, rej) => out.end((e) => (e ? rej(e) : res())));
+    if (h.digest('hex') !== updInfo.sha256) { try { fs.rmSync(dest, { force: true }); } catch (e) {} throw new Error('sha'); }
+    upd = Object.assign({}, upd, { state: 'installing', pct: 100 }); pushUpd();
+    try { await withTimeout(autosaveNews(), 8000, null); } catch (e) {}
+    if (SELFTEST) { upd.msg = 'TEST: verified ' + path.basename(dest); pushUpd(); return true; }   // build checks: never run an installer
+    const p = spawn(dest, ['/S', '--force-run'], { detached: true, stdio: 'ignore' }); p.unref();
+    setTimeout(() => app.quit(), 600);
+    return true;
+  } catch (e) {
+    console.error('update failed:', e && e.message);
+    upd = Object.assign({}, upd, { state: 'available', pct: 0, msg: e && e.message === 'sha' ? 'ডাউনলোড করা ফাইল যাচাইয়ে মেলেনি — আবার চেষ্টা করুন' : 'ডাউনলোড হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন' }); pushUpd(); return false;
+  }
+}
+ipcMain.handle('upd:state', (e) => (from(e, 'bar') ? Object.assign({ current: app.getVersion() }, upd) : null));
+ipcMain.handle('upd:install', (e) => (from(e, 'bar') ? installUpdate().catch((err) => { console.error('update error:', err && err.message); return false; }) : false));
+ipcMain.handle('upd:check', async (e) => { if (!from(e, 'bar')) return null; try { await checkUpdate(); } catch (err) {} return Object.assign({ current: app.getVersion() }, upd); });
 
 /* ---------- sessions (network rules) ---------- */
 const CHROME = process.versions.chrome;
@@ -309,7 +356,7 @@ function uniquePath(dir, name) {
 }
 function handleDownload(item) {
   try {
-    const dir = path.join(app.getPath('downloads'), 'TF Media Studio');
+    const dir = path.join(app.getPath('downloads'), OUT_DIR_NAME);
     fs.mkdirSync(dir, { recursive: true });
     const p = uniquePath(dir, item.getFilename());
     item.setSavePath(p);
@@ -500,7 +547,7 @@ function makeView(name, preload, extra) {
 }
 
 function createWindow() {
-  win = new BaseWindow({ width: 1366, height: 820, minWidth: 1040, minHeight: 620, title: 'TF Media Studio', icon: path.join(__dirname, 'logo.png'), backgroundColor: '#0a1330', show: false });
+  win = new BaseWindow({ width: 1366, height: 820, minWidth: 1040, minHeight: 620, title: APP_NAME, icon: path.join(__dirname, 'logo.png'), backgroundColor: '#0a1330', show: false });
   makeView('bar', 'bar-preload.js', { backgroundThrottling: false });
   makeView('home', 'home-preload.js', { backgroundThrottling: false });
   makeView('news', 'app-preload.js', { backgroundThrottling: false });
@@ -899,7 +946,7 @@ ipcMain.handle('render:finish', async (e, opts) => {
     try { const data = fs.readFileSync(j.out); cleanJob(); return { ok: true, bytes: data }; } catch (err) { cleanJob(); return { ok: false, msg: 'ফাইল পড়া যায়নি' }; }
   }
   try {
-    const dir = path.join(app.getPath('downloads'), 'TF Media Studio'); fs.mkdirSync(dir, { recursive: true });
+    const dir = path.join(app.getPath('downloads'), OUT_DIR_NAME); fs.mkdirSync(dir, { recursive: true });
     const dest = uniquePath(dir, j.name.replace(/\.mp4$/i, '') + '.mp4');
     try { fs.renameSync(j.out, dest); } catch (err) { fs.copyFileSync(j.out, dest); }
     cleanJob();
@@ -930,7 +977,7 @@ else {
     registerThumbProtocol(session.fromPartition(PARTS.hub));
     setupPaperSession(session.fromPartition(PARTS.paper));
     createWindow();
-    if (!SELFTEST) setTimeout(() => checkUpdate().catch(() => {}), 8000);
+    if (!SELFTEST) { setTimeout(() => checkUpdate().catch(() => {}), 8000); setInterval(() => checkUpdate().catch(() => {}), 2 * 60 * 60 * 1000); }
     for (const t of Object.keys(views)) views[t].webContents.on('before-input-event', (e, inp) => {
       if (inp.type !== 'keyDown' || !inp.control) return;
       const i = ['1', '2', '3'].indexOf(inp.key); if (i >= 0) showTab(TABS[i]);

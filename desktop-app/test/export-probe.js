@@ -12,9 +12,9 @@ module.exports = async (T) => {
   for (let i = 0; i < 100; i++) {
     await sleep(3000);
     const txt = await ev("(document.getElementById('exTxt')||{}).textContent+' | hidden='+document.getElementById('exOv').classList.contains('hidden')").catch((e) => 'ERR ' + e.message);
-    let files = []; try { files = fs.readdirSync(path.join(dl, 'TF Media Studio')); } catch (e) {}
+    let files = []; try { files = fs.readdirSync(path.join(dl, 'TF News Studio')); } catch (e) {}
     console.log(((Date.now() - t0) / 1000).toFixed(0) + 's', txt, files.join(','));
-    if (files.some((f) => f.endsWith('.mp4'))) { console.log('MP4 OK', fs.statSync(path.join(dl, 'TF Media Studio', files.find((f) => f.endsWith('.mp4')))).size); break; }
+    if (files.some((f) => f.endsWith('.mp4'))) { console.log('MP4 OK', fs.statSync(path.join(dl, 'TF News Studio', files.find((f) => f.endsWith('.mp4')))).size); break; }
   }
   app.exit(0);
 };

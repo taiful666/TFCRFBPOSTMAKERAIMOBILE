@@ -18,7 +18,8 @@ if (!existsSync(electron)) { console.error('electron is not installed (run npm c
 const env = Object.assign({}, process.env, {
   TF_SELFTEST: '1', TF_OUT: out,
   TF_TEST_SCRIPT: join(root, 'test', 'e2e.js'), TF_TEST_PRELOAD: join(root, 'test', 'dialogs-preload.js'),
-  TF_TEST_FEED: pathToFileURL(join(out, 'feed.json')).href, TF_TEST_PROFILE: profile
+  TF_TEST_FEED: pathToFileURL(join(out, 'feed.json')).href, TF_TEST_PROFILE: profile,
+  TF_TEST_RELEASE: pathToFileURL(join(out, 'release.json')).href
 });
 delete env.ELECTRON_RUN_AS_NODE;
 const args = [electron, '--no-sandbox', root];

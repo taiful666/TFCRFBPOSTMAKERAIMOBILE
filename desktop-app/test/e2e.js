@@ -77,6 +77,24 @@ module.exports = async (T) => {
     const port = srv.address().port, base = 'http://127.0.0.1:' + port;
     fs.writeFileSync(path.join(OUT, 'feed.json'), JSON.stringify(feedFor(port)));
     console.log('fake paper on', base);
+    /* 0. name, version and one-click update (fake release: a newer version with a fake installer and its real SHA-256) */
+    {
+      const crypto = require('crypto'); const { pathToFileURL } = require('url');
+      const fake = Buffer.from('MZ fake installer for the build check ' + Date.now()); fs.writeFileSync(path.join(OUT, 'fake-setup.exe'), fake);
+      const sha = crypto.createHash('sha256').update(fake).digest('hex');
+      fs.writeFileSync(path.join(OUT, 'version.json'), JSON.stringify({ version: '99.0.1', sha256: sha, notes: 'test' }));
+      fs.writeFileSync(path.join(OUT, 'release.json'), JSON.stringify({ assets: [
+        { name: 'version.json', browser_download_url: pathToFileURL(path.join(OUT, 'version.json')).href },
+        { name: 'TF-News-Studio-Setup.exe', browser_download_url: pathToFileURL(path.join(OUT, 'fake-setup.exe')).href, size: fake.length }] }));
+      const bar = await until(() => ev('bar', "document.querySelector('.brand b').textContent"));
+      check('app is named TF News Studio', /News Studio/.test(bar || ''), bar);
+      check('the version is shown in the top bar', await until(() => ev('bar', "/ভার্সন\\s*[০-৯]/.test(document.getElementById('ver').textContent)")), await ev('bar', "document.getElementById('ver').textContent"));
+      await ev('bar', "document.getElementById('ver').click();1");
+      check('a newer version shows the update button', await until(() => ev('bar', "getComputedStyle(document.getElementById('upd')).display!=='none'&&/আপডেট করুন/.test(document.getElementById('upd').textContent)"), 15000), await ev('bar', "document.getElementById('upd').textContent"));
+      await ev('bar', "document.getElementById('upd').click();1");
+      check('update downloads and the SHA-256 is verified', await until(() => ev('bar', "/TEST: verified/.test(document.getElementById('updMsg').textContent)"), 20000), await ev('bar', "document.getElementById('updMsg').textContent+' | '+document.getElementById('upd').textContent"));
+      await shot('bar', '00-update-banner.png');
+    }
     await until(() => ev('hub', "!!document.getElementById('ref')"));
     await ev('hub', "document.getElementById('ref').click()");
 
@@ -308,7 +326,7 @@ module.exports = async (T) => {
     /* 13. fast export (FFmpeg) of a short video in this project */
     if (!process.env.TF_SKIP_EXPORT) {
       await ev('news', `(()=>{const s=document.getElementById('script');s.value='# পরীক্ষার খবর\\nএটা একটা ছোট পরীক্ষা।\\nভিডিও ঠিকমতো তৈরি হচ্ছে কিনা দেখা হচ্ছে।';s.dispatchEvent(new Event('input'));build(false);settings.res=720;try{setRes(720)}catch(e){};return 1})()`);
-      const dl = path.join(app.getPath('downloads'), 'TF Media Studio');
+      const dl = path.join(app.getPath('downloads'), 'TF News Studio');
       const had = fs.existsSync(dl) ? fs.readdirSync(dl).filter((f) => f.endsWith('.mp4')).length : 0;
       ev('news', 'exportVideo()', 5000).catch(() => {});
       check('review screen shows before export', await until(() => ev('news', "!!document.querySelector('#tfRev .row')"), 15000));

@@ -77,13 +77,31 @@ module.exports = async (T) => {
     const port = srv.address().port, base = 'http://127.0.0.1:' + port;
     fs.writeFileSync(path.join(OUT, 'feed.json'), JSON.stringify(feedFor(port)));
     console.log('fake paper on', base);
+    /* 0. name, version and one-click update (fake release: a newer version with a fake installer and its real SHA-256) */
+    {
+      const crypto = require('crypto'); const { pathToFileURL } = require('url');
+      const fake = Buffer.from('MZ fake installer for the build check ' + Date.now()); fs.writeFileSync(path.join(OUT, 'fake-setup.exe'), fake);
+      const sha = crypto.createHash('sha256').update(fake).digest('hex');
+      fs.writeFileSync(path.join(OUT, 'version.json'), JSON.stringify({ version: '99.0.1', sha256: sha, notes: 'test' }));
+      fs.writeFileSync(path.join(OUT, 'release.json'), JSON.stringify({ assets: [
+        { name: 'version.json', browser_download_url: pathToFileURL(path.join(OUT, 'version.json')).href },
+        { name: 'TF-News-Studio-Setup.exe', browser_download_url: pathToFileURL(path.join(OUT, 'fake-setup.exe')).href, size: fake.length }] }));
+      const bar = await until(() => ev('bar', "document.querySelector('.brand b').textContent"));
+      check('app is named TF News Studio', /News Studio/.test(bar || ''), bar);
+      check('the version is shown in the top bar', await until(() => ev('bar', "/ভার্সন\\s*[০-৯]/.test(document.getElementById('ver').textContent)")), await ev('bar', "document.getElementById('ver').textContent"));
+      await ev('bar', "document.getElementById('ver').click();1");
+      check('a newer version shows the update button', await until(() => ev('bar', "getComputedStyle(document.getElementById('upd')).display!=='none'&&/আপডেট করুন/.test(document.getElementById('upd').textContent)"), 15000), await ev('bar', "document.getElementById('upd').textContent"));
+      await ev('bar', "document.getElementById('upd').click();1");
+      check('update downloads and the SHA-256 is verified', await until(() => ev('bar', "/TEST: verified/.test(document.getElementById('updMsg').textContent)"), 20000), await ev('bar', "document.getElementById('updMsg').textContent+' | '+document.getElementById('upd').textContent"));
+      await shot('bar', '00-update-banner.png');
+    }
     await until(() => ev('hub', "!!document.getElementById('ref')"));
     await ev('hub', "document.getElementById('ref').click()");
 
     /* 1. home */
     await until(() => ev('home', "document.querySelectorAll('.c').length===6"));
     await shot('home', '01-home.png');
-    check('home shows 7 create buttons', await ev('home', "document.querySelectorAll('.c').length") === 7);
+    check('home shows the 4 news sources, the picked-news panel and 2 video buttons', await ev('home', "['[data-k=live]','[data-k=paper]','#lnk','#ownT','#bl','[data-k=video]','[data-k=short]','#setB'].every(q=>!!document.querySelector(q))"));
     check('app opens on the home screen', T.activeTab === 'home');
 
     /* 2. new news video from home → clean editor + start screen */
@@ -171,6 +189,59 @@ module.exports = async (T) => {
     s = await until(async () => { const x = await newsState(); return x.scenes > 0 ? x : null; }, 10000) || await newsState();
     await shot('news', '09-bulletin.png');
     check('Gemini answer for 5 news builds the video', s.scenes > 0, s.scenes);
+    // Gemini answers in JSON (with ``` fences) must be understood: never raw JSON as scene text
+    await ev('news', `(()=>{const st=['ক্রিকেটে বাংলাদেশের জয়','ডলারের দাম বাড়ল','রামগঞ্জে গয়না লুট','চিকিৎসক গ্রেপ্তার','থানা ছাড়লেন ওসি'];
+      const script=st.map(t=>'# '+t+'\\n'+t+' নিয়ে বিস্তারিত খবর। প্রশ্ন: আপনি কী মনে করেন? কমেন্টে জানান।').join('\\n\\n');
+      const j={script,ticker:['এক','দুই'],thumb:{mainIdx:3,main:'২ হাজার ভরি গয়না লুট',hl:'গয়না',tag:'বড় খবর',lines:{'1':'টাইগারদের জয়','2':'ডলার চড়া','3':'গয়না লুট','4':'চিকিৎসক আটক','5':'ওসির বিদায়'}}};
+      const a=document.getElementById('wrAns');a.value='\u0060\u0060\u0060json\\n'+JSON.stringify(j,null,1)+'\\n\u0060\u0060\u0060';a.dispatchEvent(new Event('input'));document.getElementById('wrApplyW').click();return 1})()`);
+    await sleep(1500);
+    const jr = await ev('news', `(()=>{const bad=scenes.filter(x=>/[{}]|"script"|"title"/.test(x.text||''));return JSON.stringify({n:scenes.length,bad:bad.length,first:(document.getElementById('script').value||'').slice(0,20)})})()`).then(JSON.parse);
+    check('pasted Gemini answer stays in its box after applying', await ev('news', "document.getElementById('wrAns').value.length>50&&document.getElementById('wrAns').dataset.applied==='1'"));
+    const eng = await ev('news', `(()=>{const p=window.tfAppPrompt('পরীক্ষা');const r=window.tfEngage('# এক\\nক\\n\\n# দুই\\nখ\\n\\n# তিন\\nগ');return JSON.stringify({p:/AUDIENCE ENGAGEMENT/.test(p)&&/কমেন্টে/.test(p),n:(r.match(/কমেন্ট|লাইক|ফলো|সাথে থাকুন/g)||[]).length,date:settings.date===bnToday()})})()`).then(JSON.parse);
+    check('Gemini prompt asks for questions / like / comment lines', eng.p, eng);
+    check('"হুবহু" script also gets varied engagement lines', eng.n >= 2, eng);
+    check('the date is today automatically', eng.date, eng);
+    check('Gemini JSON answer (in ``` fences) builds clean scenes', jr.n > 5 && jr.bad === 0 && !/^\s*[{`]/.test(jr.first), jr);
+    await sleep(1500);
+    const pb = await ev('news', `(()=>{const out={wrong:0,withPic:0};scenes.forEach(sc=>{if(sc.special||sc.isChapter)return;let im=null;try{im=scImg(sc);}catch(e){}if(!im)return;const gi=GALLERY.findIndex(g=>g.img===im);if(gi<0)return;out.withPic++;if(!galleryFor(sc).includes(gi))out.wrong++;});
+      const st=window.tfThStories(),d=window.tfThData();out.main=d.mainIdx;out.mainPicOk=d.main===(st[d.mainIdx-1]&&st[d.mainIdx-1].pic);
+      const others=st.filter(x=>x.n!==d.mainIdx);out.itemsOk=d.itemPics.every((p,i)=>p===(others[i]&&others[i].pic));out.head=d.head;out.items=d.items;return JSON.stringify(out)})()`).then(JSON.parse);
+    check('every scene photo belongs to its own news', pb.wrong === 0 && pb.withPic > 0, pb);
+    check('thumbnail big story uses ITS OWN photo (AI picked story 3)', pb.main === 3 && pb.mainPicOk && pb.head.includes('গয়না'), pb);
+    check('thumbnail small stories: line and photo are the same story', pb.itemsOk && pb.items[0] === 'টাইগারদের জয়' && pb.items[2] === 'চিকিৎসক আটক', pb);
+    await ev('news', `(()=>{window.tfThSet("mainIdx",4);return 1})()`);
+    const pc = await ev('news', `(()=>{const st=window.tfThStories(),d=window.tfThData();return JSON.stringify({m:d.mainIdx,ok:d.main===st[3].pic,head:d.head})})()`).then(JSON.parse);
+    check('user can make another story the big one (photo follows)', pc.m === 4 && pc.ok && pc.head === 'চিকিৎসক আটক', pc);
+    await ev('news', `(()=>{window.tfThSet("mainIdx",0);return 1})()`);
+    // every thumbnail story: own text, order, photo can be changed by hand
+    const te = await ev('news', `(async()=>{window.tfShowPane&&window.tfShowPane('thumb');window.tfThItems();const box=document.getElementById('thItems');const rows=box?box.querySelectorAll('.thIt').length:0;
+      const inp=box.querySelector('.thIt[data-n="2"] input');inp.value='ডলার নিয়ে নতুন লেখা';inp.dispatchEvent(new Event('input',{bubbles:true}));
+      let d=window.tfThData();const t1=d.items.includes('ডলার নিয়ে নতুন লেখা');
+      box.querySelector('.thIt[data-n="2"] [data-a=up]').click();d=window.tfThData();const o1=d.order.slice(0,2).join(',');
+      const bigBefore=d.mainIdx;box.querySelectorAll('.thIt')[1].querySelector('[data-a=up]').click();d=window.tfThData();
+      const st=window.tfThStories();const ok=d.main===(st[d.mainIdx-1]&&st[d.mainIdx-1].pic);
+      return JSON.stringify({rows,t1,o1,bigBefore,bigAfter:d.mainIdx,ok,head:d.head})})()`).then(JSON.parse);
+    check('thumbnail editor lists every story', te.rows >= 5, te);
+    await ev('news', "(()=>{const b=document.getElementById('thItems');if(b)b.scrollIntoView({block:'center'});return 1})()"); await sleep(400); await shot('news', '09m-thumb-editor.png');
+    check('a thumbnail line can be rewritten by hand', te.t1, te);
+    check('thumbnail stories can be re-ordered, and any can be moved to the top (big) — its photo follows', te.bigAfter !== te.bigBefore && te.ok && te.head === 'ডলার নিয়ে নতুন লেখা', te);
+    await ev('news', `(()=>{window.tfThSet("mainIdx",0);window.tfThSet("order",[]);window.tfThSet("txt",{});return 1})()`);
+    await shot('news', '09b-json-answer.png');
+    // the paused preview at 0:00 shows the THUMBNAIL (first frame), then it blurs / zooms away into the intro
+    await ev('news', "(()=>{pause();T=0;dirty=true;return 1})()"); await sleep(600);
+    const pv = await ev('news', `(()=>{const w=cv.width,h=cv.height,o=document.createElement('canvas');o.width=w;o.height=h;window.tfThDraw(o.getContext('2d'),w,h);
+      const a=mctx.getImageData(0,0,w,h).data,b=o.getContext('2d').getImageData(0,0,w,h).data;let d=0,n=0;for(let i=0;i<a.length;i+=4*997){d+=Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2]);n++;}return JSON.stringify({diff:d/n,ds:window.tfThumbAtStart()})})()`).then(JSON.parse);
+    check('paused preview at 0:00 shows the thumbnail', pv.ds && pv.diff < 25, pv);
+    await shot('news', '09i-preview-at-0.png');
+    for (const [dt, nm] of [[0.12, '09j-thumb-break-a.jpg'], [0.4, '09k-thumb-break-b.jpg'], [0.75, '09l-thumb-break-c.jpg']]) { const url = await ev('news', `(()=>{const s0=(settings.th&&+settings.th.ds)||0;renderAt(s0+${dt});return cv.toDataURL('image/jpeg',.8)})()`); fs.writeFileSync(path.join(process.env.TF_OUT, nm), Buffer.from(url.split(',')[1], 'base64')); }
+    for (const [t, nm] of [[13.3, '09f-paper-sub-a.png'], [13.9, '09g-paper-sub-b.png'], [24.5, '09h-paper-sub-c.png']]) { const url = await ev('news', `(()=>{renderAt(${t});return cv.toDataURL('image/jpeg',.8)})()`); fs.writeFileSync(path.join(process.env.TF_OUT, nm.replace('.png', '.jpg')), Buffer.from(url.split(',')[1], 'base64')); }
+    { const url = await ev('news', `(()=>{renderAt(9.6);return cv.toDataURL('image/png')})()`); fs.writeFileSync(path.join(process.env.TF_OUT, '09e-frame-watermark-cta.png'), Buffer.from(url.split(',')[1], 'base64'));
+      check('watermark + like/comment/share animation are drawn', await ev('news', "typeof window.tfOverlayTest==='object'&&settings.wm!==false&&settings.cta!==false")); }
+    // the thumbnail itself, drawn on a clean 9:16 and 16:9 canvas after a scene left the canvas centred (the old left-shift bug)
+    for (const [w, h, nm] of [[720, 1280, '09c-thumb-9x16.png'], [1280, 720, '09d-thumb-16x9.png']]) {
+      const url = await ev('news', `(()=>{const c=document.createElement('canvas');c.width=${w};c.height=${h};const x=c.getContext('2d');x.textAlign='center';window.tfThDraw(x,${w},${h});return c.toDataURL('image/png')})()`);
+      fs.writeFileSync(path.join(process.env.TF_OUT, nm), Buffer.from(url.split(',')[1], 'base64'));
+    }
     const p2 = await T.autosaveNews();
     check('project 2 saved with its photos', p2 && fs.existsSync(path.join(T.projDir(), p2 + '.media', 'manifest.json')) && JSON.parse(fs.readFileSync(path.join(T.projDir(), p2 + '.media', 'manifest.json'))).gallery.length === 5, p2);
 
@@ -180,6 +251,8 @@ module.exports = async (T) => {
     let cards = await homeCards();
     check('home lists both projects', cards.length === 2 && cards.some((c) => c.id === p1) && cards.some((c) => c.id === p2), cards);
     check('project names come from the news', cards.find((c) => c.id === p1).name === 'মেট্রোরেলের নতুন স্টেশন', cards);
+    check('project cards show a thumbnail picture', await ev('home', "[...document.querySelectorAll('.p .th')].every(t=>/url\\(/.test(t.style.backgroundImage))"));
+    await shot('home', '14-home-projects.png');
     await ev('home', `document.querySelector('.p[data-id="${p1}"]').click()`);
     await sleep(500); await waitNewsIdle();
     s = await newsState();
@@ -280,16 +353,63 @@ module.exports = async (T) => {
     const before = T.listProjects().length; await T.autosaveNews();
     check('an empty project is not added to the list', T.listProjects().length === before);
 
+    /* 12b. home: link paste + own writing land in the right-hand panel; settings keep API keys; শর্টস ভিডিও uses the picked news */
+    T.showTab('home'); await sleep(500);
+    await ev('home', `(()=>{document.getElementById('lnk').value='${base}/news/${STORIES[2][0]}/2-story';document.getElementById('lnkAdd').click();return 1})()`);
+    check('pasted link is added to the picked-news panel', await until(() => ev('home', "document.querySelectorAll('#bl .bi').length===1"), 20000), await ev('home', "document.getElementById('bl').innerText.slice(0,200)"));
+    await ev('home', `(()=>{document.getElementById('ownT').value='আমাদের এলাকায় নতুন সেতু চালু হয়েছে। হাজারো মানুষ উপকৃত হবেন বলে জানিয়েছেন স্থানীয়রা।';document.getElementById('ownAdd').click();return 1})()`);
+    check('own writing is added to the panel', await until(() => ev('home', "document.querySelectorAll('#bl .bi').length===2&&/নিজের লেখা/.test(document.getElementById('bl').innerText)"), 5000));
+    await shot('home', '15-home-sources-panel.png');
+    await ev('home', "(()=>{document.getElementById('setB').click();return 1})()"); await sleep(400);
+    await ev('home', "(()=>{document.getElementById('k_gemini').value='AIzaTESTKEY123456';document.querySelector('#setOv [data-key=gemini]').click();return 1})()");
+    check('settings on home save the API key (shown masked)', await until(() => ev('home', "/3456/.test(document.getElementById('k_gemini').placeholder)"), 5000));
+    await shot('home', '16-home-settings.png');
+    const oldBrand = await ev('news', 'settings.brand||""');
+    await until(() => ev('home', "document.getElementById('b_logo').textContent.length>0"), 20000);
+    await ev('home', "(()=>{document.getElementById('b_news').value='টেস্ট চ্যানেল';document.getElementById('b_newsS').click();document.getElementById('b_post').value='টেস্ট পেজ';document.getElementById('b_postS').click();return 1})()");
+    check('channel name for the video part is set from home', await until(async () => (await ev('news', 'settings.brand')) === 'টেস্ট চ্যানেল', 15000));
+    check('page name for the post / reel part is set from home', await until(async () => (await ev('post', "localStorage.getItem('tfcr_fbPageName')")) === '"টেস্ট পেজ"', 15000));
+    await ev('news', `(()=>{settings.brand=${JSON.stringify(oldBrand)};try{save()}catch(e){}return 1})()`);
+    await ev('home', "(()=>{document.getElementById('setX').click();return 1})()");
+    await ev('home', "document.querySelector('[data-k=short]').click()");
+    await until(() => !T.switching && T.activeTab === 'news', 30000); await waitNewsIdle(); await sleep(1500);
+    const sp = await until(async () => { const x = await newsState(); return /সেতু/.test(x.raw) && x.raw.includes(STORIES[2][1]) ? x : null; }, 30000) || await newsState();
+    check('শর্টস ভিডিও with picked news: 9:16 project holding both news', /সেতু/.test(sp.raw) && sp.raw.includes(STORIES[2][1]) && (await ev('news', 'settings.aspect')) === '9:16', { raw: String(sp.raw).slice(0, 200) });
+    check('API key from home reached the editor', (await ev('news', "localStorage.getItem('tfx_gkey')||''")) === 'AIzaTESTKEY123456');
+    check('picked-news panel is empty after making the video', T.basket.length === 0, T.basket.length);
+
     /* 13. fast export (FFmpeg) of a short video in this project */
     if (!process.env.TF_SKIP_EXPORT) {
       await ev('news', `(()=>{const s=document.getElementById('script');s.value='# পরীক্ষার খবর\\nএটা একটা ছোট পরীক্ষা।\\nভিডিও ঠিকমতো তৈরি হচ্ছে কিনা দেখা হচ্ছে।';s.dispatchEvent(new Event('input'));build(false);settings.res=720;try{setRes(720)}catch(e){};return 1})()`);
-      const dl = path.join(app.getPath('downloads'), 'TF Media Studio');
-      const had = fs.existsSync(dl) ? fs.readdirSync(dl).filter((f) => f.endsWith('.mp4')).length : 0;
+      const dl = path.join(process.env.TF_TEST_PROFILE, 'chosen-folder');   // the folder picked in the export settings (test stand-in for the folder dialog)
       ev('news', 'exportVideo()', 5000).catch(() => {});
-      const got = await until(() => fs.existsSync(dl) && fs.readdirSync(dl).filter((f) => f.endsWith('.mp4')).length > had, 420000, 1000);
+      check('review screen shows before export', await until(() => ev('news', "!!document.querySelector('#tfRev .row')"), 15000));
+      await ev('news', "(()=>{const b=document.querySelector('#tfRev [data-a=ok]');if(b)b.click();return 1})()");
+      check('export settings ask size, FPS and folder', await until(() => ev('news', "!!document.querySelector('#tfExp [data-k=res]')&&!!document.querySelector('#tfExp [data-k=fps]')&&!!document.querySelector('#tfExp [data-a=dir]')"), 10000));
+      await ev('news', "(()=>{document.querySelector('#tfExp [data-k=res][data-v=\"720\"]').click();document.querySelector('#tfExp [data-k=fps][data-v=\"25\"]').click();document.querySelector('#tfExp [data-a=dir]').click();return 1})()");
+      await until(() => ev('news', "/chosen-folder/.test(document.getElementById('tfExpDir').textContent)"), 5000);
+      await shot('news', '10-export-settings.png');
+      await ev('news', "(()=>{document.querySelector('#tfExp [data-a=go]').click();return 1})()");
+      const prog = await until(() => ev('news', "(()=>{const t=document.getElementById('exTxt').textContent;return /%\\s·\\s[০-৯]+:[০-৯]{2}\\s\\/\\s[০-৯]+:[০-৯]{2}/.test(t)?t:null})()"), 60000, 200);
+      check('progress shows percent and time done / total', !!prog, prog);
+      check('progress is a small card (app stays usable)', await ev('news', "document.getElementById('exOv').getBoundingClientRect().width<500"));
+      await sleep(2500); await shot('news', '11-export-progress.png');
+      const got = await until(() => fs.existsSync(dl) && fs.readdirSync(dl).some((f) => f.endsWith('.mp4')), 420000, 1000);
       const f = got && fs.readdirSync(dl).filter((x) => x.endsWith('.mp4')).map((x) => path.join(dl, x))[0];
-      check('video export makes an MP4', !!f && fs.statSync(f).size > 50000, f);
-      check('export overlay closes when done', await until(() => ev('news', "document.getElementById('exOv').classList.contains('hidden')"), 10000));
+      check('video export makes an MP4 in the chosen folder', !!f && fs.statSync(f).size > 50000, f);
+      check('thumbnail picture is saved next to the video', await until(() => fs.readdirSync(dl).some((x) => /-thumbnail\.png$/.test(x)), 15000), fs.readdirSync(dl));
+      if (f && process.env.TF_FFMPEG_CHECK !== '0') {
+        let info = ''; try { const ff = require(path.join(__dirname, '..', 'node_modules', 'ffmpeg-static')); info = require('child_process').spawnSync(ff, ['-hide_banner', '-i', f], { encoding: 'utf8' }).stderr; } catch (e) { info = String(e); }
+        try { const ff = require(path.join(__dirname, '..', 'node_modules', 'ffmpeg-static')); require('child_process').spawnSync(ff, ['-loglevel', 'error', '-y', '-ss', '0.4', '-i', f, '-frames:v', '1', path.join(OUT, '13-video-first-frame.png')]); } catch (e) {}
+        check('chosen FPS (25) and size (720p) are used', /25 fps/.test(info) && /(1280x720|720x1280|720x720)/.test(info), (info.match(/Video:.*$/m) || [info.slice(0, 200)])[0]);
+      }
+      check('export progress card closes when done', await until(() => ev('news', "document.getElementById('exOv').classList.contains('hidden')"), 10000));
+      check('"export complete" card with open-folder button', await until(() => ev('news', "!!document.querySelector('#tfDone [data-a=show]')"), 10000));
+      await shot('news', '12-export-done.png');
+      await ev('news', "(()=>{document.querySelector('#tfDone [data-a=cap]').click();return 1})()");
+      check('after export the caption (Facebook / YouTube) opens with one click', await until(() => ev('news', "(()=>{const c=document.getElementById('tfCap');if(!c)return false;const r=c.getBoundingClientRect();return r.height>0&&r.top<innerHeight&&!!document.getElementById('capTabYt')})()"), 5000));
+      const again = await ev('news', "(async()=>{const e=await window.tfShell.exp.get();return e.fps+'|'+e.res+'|'+(e.dir||'')})()");
+      check('export choices are remembered', /^25\|720\|.*chosen-folder/.test(again), again);
     }
 
     /* 14. dialogs: nothing should have popped up by itself */

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="bn"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: file:">
-<title>TF Media Studio</title>
+<title>TF News Studio</title>
 <style>
 :root{--bg:#0a1330;--ink:#eaf0ff;--mute:#93a5d1;--gold:#f5bd3c;--teal:#1fb6a6;--line:rgba(255,255,255,.09)}
 *{box-sizing:border-box;margin:0;font-family:"Noto Sans Bengali","Nirmala UI","Segoe UI",sans-serif;user-select:none}
@@ -18,15 +18,20 @@ body{background:var(--bg);color:var(--ink);height:100vh;overflow:hidden}
 .sp{flex:1}
 #toast{position:fixed;right:14px;top:62px;max-width:380px;background:#0a1330;border:1px solid var(--teal);color:var(--ink);padding:9px 14px;border-radius:11px;font-size:13px;display:none;box-shadow:0 6px 24px rgba(0,0,0,.5);cursor:default;z-index:9}
 #toast.clk{cursor:pointer}
+#ver{font-size:12px;color:var(--mute);padding:4px 8px;border-radius:8px;cursor:pointer}#ver:hover{color:var(--ink);background:rgba(255,255,255,.06)}
+#upd{display:none;align-items:center;gap:8px;background:var(--gold);color:#1b1500;border:0;border-radius:10px;padding:7px 14px;font-size:13.5px;font-weight:800;cursor:pointer;box-shadow:0 2px 12px rgba(245,189,60,.35)}
+#upd.busy{cursor:default;background:#2a3a68;color:#fff;box-shadow:none}
+#updMsg{font-size:12px;color:#ffb4a3;max-width:300px}
 </style></head>
 <body>
 <div class="row">
-  <div class="brand"><img src="logo.png" alt=""><b><i>TF</i> Media Studio</b></div>
+  <div class="brand"><img src="logo.png" alt=""><b><i>TF</i> News Studio</b></div>
   <button class="tab" data-t="home"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg>হোম</button>
   <button class="tab" data-t="hub"><svg viewBox="0 0 24 24"><path d="M4 5h13a3 3 0 0 1 3 3v11H7a3 3 0 0 1-3-3z"/><path d="M8 9h8M8 13h8M8 17h4"/></svg>খবর<span class="badge" id="bg"></span></button>
   <button class="tab" data-t="news"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4.5-2.5z"/></svg>ভিডিও</button>
   <button class="tab" data-t="post"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2.5"/><circle cx="9" cy="9" r="1.6"/><path d="M5 17l5-5 4 4 2-2 3 3"/></svg>পোস্ট ও রিল</button>
   <div class="sp"></div>
+  <span id="updMsg"></span><button id="upd" type="button"></button><span id="ver" title="আপডেট আছে কিনা দেখুন"></span>
 </div>
 <div id="toast"></div>
 <script>
@@ -36,6 +41,16 @@ tf.onState(s=>{
   document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b.dataset.t===s.tab));
   const g=document.getElementById('bg');g.style.display=s.count?'inline-block':'none';g.textContent=String(s.count).replace(/\d/g,d=>BN[d]);
 });
+const bn=x=>String(x).replace(/\d/g,d=>BN[d]);
+function paintUpd(u){if(!u)return;const v=document.getElementById('ver'),b=document.getElementById('upd'),m=document.getElementById('updMsg');
+  v.textContent='ভার্সন '+bn(u.current||'');m.textContent=u.msg||'';
+  if(u.state==='available'){b.style.display='inline-flex';b.className='';b.textContent='নতুন ভার্সন '+bn(u.version)+' এসেছে — আপডেট করুন';b.title=u.notes||'';}
+  else if(u.state==='downloading'){b.style.display='inline-flex';b.className='busy';b.textContent='আপডেট ডাউনলোড হচ্ছে… '+bn(u.pct||0)+'%';}
+  else if(u.state==='installing'){b.style.display='inline-flex';b.className='busy';b.textContent='ইনস্টল হচ্ছে — অ্যাপ নিজে আবার খুলবে';}
+  else b.style.display='none';}
+document.getElementById('upd').onclick=()=>{const b=document.getElementById('upd');if(b.classList.contains('busy'))return;tf.updInstall();};
+document.getElementById('ver').onclick=async()=>{const v=document.getElementById('ver');const o=v.textContent;v.textContent='খোঁজা হচ্ছে…';const u=await tf.updCheck();paintUpd(u);if(u&&u.state==='idle'){v.textContent='সর্বশেষ ভার্সনই আছে';setTimeout(()=>paintUpd(u),2500);}};
+tf.onUpdate(paintUpd);tf.updState().then(paintUpd);
 let tt=null;
 tf.onToast(t=>{const el=document.getElementById('toast');el.textContent=t.msg;el.style.display='block';el.className=t.folder?'clk':'';
   el.onclick=t.folder?()=>{tf.showFile(t.folder);el.style.display='none'}:null;clearTimeout(tt);tt=setTimeout(()=>el.style.display='none',t.folder?7000:3500)});

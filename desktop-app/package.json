@@ -1,8 +1,8 @@
 {
   "name": "tf-media-studio",
-  "productName": "TF Media Studio",
-  "version": "1.6.1",
-  "description": "TF Media Studio - TF News Studio + TF FB Reels & Post Maker in one Windows app",
+  "productName": "TF News Studio",
+  "version": "1.7.0",
+  "description": "TF News Studio - news video + TF FB Reels & Post Maker in one Windows app",
   "main": "src/main.js",
   "private": true,
   "author": "Taiful Islam",
@@ -24,8 +24,8 @@
   },
   "build": {
     "appId": "com.taiful.tfmediastudio",
-    "productName": "TF Media Studio",
-    "artifactName": "TF-Media-Studio-Setup-${version}.${ext}",
+    "productName": "TF News Studio",
+    "artifactName": "TF-News-Studio-Setup-${version}.${ext}",
     "directories": {
       "output": "dist"
     },
@@ -50,7 +50,7 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "TF Media Studio"
+      "shortcutName": "TF News Studio"
     },
     "asarUnpack": [
       "node_modules/ffmpeg-static/**"

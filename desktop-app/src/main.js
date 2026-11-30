@@ -1,5 +1,5 @@
 'use strict';
-/* TF Media Studio — main process.
+/* TF News Studio (was TF Media Studio) — main process.
    One window, three places:  খবর (mother place: live headlines + newspaper browser + basket),
    ভিডিও (TF News Studio) and পোস্ট ও রিল (TF FB Reels & Post Maker).
    Security: contextIsolation + sandbox on, no node in pages, apps served only from the bundled folder (tfapp://),
@@ -13,6 +13,10 @@ const { pathToFileURL } = require('node:url');
 const { extract, cleanUrl } = require('./extract');
 
 const SELFTEST = !app.isPackaged && process.env.TF_SELFTEST === '1'; // build checks only, never in the installed app
+const APP_NAME = 'TF News Studio';
+const OUT_DIR_NAME = 'TF News Studio';
+// The app was renamed from "TF Media Studio": keep using the SAME data folder so projects, keys and settings stay.
+if (!(SELFTEST && process.env.TF_TEST_PROFILE)) { try { app.setPath('userData', path.join(app.getPath('appData'), 'TF Media Studio')); } catch (e) {} }
 const APPS_DIR = path.join(__dirname, '..', 'apps');
 const BAR_H = 56;
 const HUB_TOP_LIVE = 52, HUB_TOP_PAPER = 100, BASKET_W = 340;
@@ -45,8 +49,12 @@ let hubSub = 'live';
 let picking = false;
 let adblock = true;
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
-function loadSettings() { try { const j = JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); if (typeof j.adblock === 'boolean') adblock = j.adblock; } catch (e) {} }
-function saveSettings() { try { fs.writeFileSync(settingsFile(), JSON.stringify({ adblock })); } catch (e) {} }
+let expCfg = { res: 1080, fps: 30, dir: '' };   // export choices, remembered
+function loadSettings() { try { const j = JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); if (typeof j.adblock === 'boolean') adblock = j.adblock; if (j.exp && typeof j.exp === 'object') expCfg = cleanExp(j.exp); } catch (e) {} }
+function cleanExp(o) { const res = [720, 1080].includes(+o.res) ? +o.res : 1080; const fps = [24, 25, 30, 60].includes(+o.fps) ? +o.fps : 30; let dir = typeof o.dir === 'string' ? o.dir.slice(0, 500) : ''; if (dir && !path.isAbsolute(dir)) dir = ''; return { res, fps, dir }; }
+function defaultOutDir() { return path.join(app.getPath('downloads'), OUT_DIR_NAME); }
+function outDir() { const d = expCfg.dir; if (d) { try { fs.mkdirSync(d, { recursive: true }); fs.accessSync(d, fs.constants.W_OK); return d; } catch (e) {} } const x = defaultOutDir(); fs.mkdirSync(x, { recursive: true }); return x; }
+function saveSettings() { try { fs.writeFileSync(settingsFile(), JSON.stringify({ adblock, exp: expCfg })); } catch (e) {} }
 const AD_HOSTS = ['doubleclick.net','googlesyndication.com','googleadservices.com','adservice.google.com','pagead2.googlesyndication.com','googletagservices.com','google-analytics.com','googletagmanager.com','adnxs.com','taboola.com','outbrain.com','criteo.com','criteo.net','pubmatic.com','rubiconproject.com','openx.net','adsrvr.org','amazon-adsystem.com','moatads.com','scorecardresearch.com','quantserve.com','facebook.net','connect.facebook.net','hotjar.com','clarity.ms','mgid.com','revcontent.com','popads.net','propellerads.com','adsterra.com','exoclick.com','onesignal.com','zedo.com','smartadserver.com','teads.tv','adform.net','yieldmo.com','sharethrough.com','media.net','casalemedia.com','indexww.com','lijit.com','sovrn.com','2mdn.net','serving-sys.com','adroll.com','chartbeat.com','chartbeat.net','ads-twitter.com','analytics.tiktok.com','ads.pubmatic.com','bidswitch.net','contextweb.com','gumgum.com','inmobi.com','adcolony.com','vdo.ai','vidazoo.com','dable.io','adskeeper.com','ad.gt','richaudience.com','tynt.com','sitescout.com','yandex.ru','mc.yandex.ru'];
 function isAdUrl(u) {
   try { const x = new URL(u); const h = x.hostname.toLowerCase();
@@ -88,7 +96,9 @@ function hubState() {
     canFwd: !!(pv && pv.navigationHistory.canGoForward())
   };
 }
+function basketForHome() { return basket.map((b) => ({ title: b.title, link: b.link, img: /^https?:/.test(b.img) ? b.img : '', hasImg: !!b.img, srcName: b.own ? 'নিজের লেখা' : b.srcName, own: !!b.own, ready: !!(b.text && b.text.length > 80) })); }
 function pushState() {
+  try { if (alive(views.home)) views.home.webContents.send('home:basket', basketForHome()); } catch (e) {}
   if (alive(views.bar)) views.bar.webContents.send('tf:state', { tab: activeTab, count: basket.length });
   if (alive(views.hub)) views.hub.webContents.send('hub:state', hubState());
 }
@@ -154,11 +164,13 @@ function saveBasket() { try { fs.writeFileSync(basketFile(), JSON.stringify(bask
 function normItem(x) {
   if (!x || typeof x !== 'object' || !isHttpUrl(x.link) || typeof x.title !== 'string') return null;
   const t = (v, n) => String(v == null ? '' : v).slice(0, n);
+  const own = !!x.own && /^https:\/\/tf\.local\/own\//.test(x.link);   // the user's own writing (no web page behind it)
+  const ownImg = own && typeof x.img === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(x.img) && x.img.length < 11 * 1024 * 1024 ? x.img : '';
   const date = typeof x.date === 'number' ? x.date : (x.date ? Date.parse(x.date) || 0 : 0);
   return {
     title: t(x.title, 300).replace(/\s+/g, ' ').trim(), link: t(x.link, 2000),
-    img: isHttpUrl(x.img) ? t(x.img, 2000) : '', desc: t(x.desc, 600), text: t(x.text, 20000),
-    srcName: t(x.srcName, 80), src: t(x.src, 40), date
+    img: ownImg || (isHttpUrl(x.img) ? t(x.img, 2000) : ''), desc: t(x.desc, 600), text: t(x.text, 20000),
+    srcName: t(x.srcName, 80), src: t(x.src, 40), date, own
   };
 }
 function addToBasket(raw) {
@@ -178,7 +190,7 @@ function addToBasket(raw) {
    works for sites that build the page with JavaScript), so "ভিডিও বানান" later is quick and never depends on a proxy. */
 const reading = new Map(); let readActive = 0; const readQueue = [];
 function enrich(it) {
-  if (!it || (it.text && it.text.length > 250)) return Promise.resolve();
+  if (!it || it.own || (it.text && it.text.length > 250)) return Promise.resolve();
   const k = keyOf(it.link); if (reading.has(k)) return reading.get(k);
   const p = new Promise((res) => { readQueue.push({ it, res }); pumpRead(); });
   reading.set(k, p); p.finally(() => reading.delete(k));
@@ -248,19 +260,62 @@ async function fetchLive(force) {
   return liveCache.data;
 }
 
-/* ---------- is a newer Windows app out? (the installer is rebuilt on every change; an old install keeps old rules) ---------- */
-const RELEASE_PAGE = 'https://github.com/taiful666/TFCRFBPOSTMAKERAIMOBILE/releases/tag/windows-latest';
+/* ---------- version + one-click update ----------
+   Every build on GitHub gets a version (1.7.<build number>) and publishes TF-News-Studio-Setup.exe + version.json
+   (version, sha256, notes) on the Releases page (tag windows-latest). The app checks at start and every 2 hours,
+   shows a small banner in the top bar, and on one click downloads, checks the SHA-256 and installs silently, then reopens.
+   Projects, keys and settings live in the user's data folder and are not touched by an update. */
+const REL_API = (SELFTEST && process.env.TF_TEST_RELEASE) || 'https://api.github.com/repos/taiful666/TFCRFBPOSTMAKERAIMOBILE/releases/tags/windows-latest';   // test release only in build checks
+let upd = { state: 'idle', version: '', notes: '', pct: 0, msg: '' }, updInfo = null;
+function verNum(v) { return String(v || '0').split(/[.-]/).slice(0, 3).map((x) => parseInt(x, 10) || 0); }
+function newer(a, b) { const x = verNum(a), y = verNum(b); for (let i = 0; i < 3; i++) { if (x[i] !== y[i]) return x[i] > y[i]; } return false; }
+function pushUpd() { if (alive(views.bar)) views.bar.webContents.send('tf:update', Object.assign({ current: app.getVersion() }, upd)); }
 async function checkUpdate() {
-  let built = 0; try { built = +JSON.parse(fs.readFileSync(path.join(APPS_DIR, 'build.json'), 'utf8')).built || 0; } catch (e) {}
-  if (!built) return;
-  const r = await net.fetch('https://api.github.com/repos/taiful666/TFCRFBPOSTMAKERAIMOBILE/releases/tags/windows-latest', { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
+  if (upd.state === 'downloading' || upd.state === 'installing') return;
+  const r = await net.fetch(REL_API, { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
   if (!r.ok) return;
-  const j = await r.json(), pub = Date.parse(j.published_at || j.created_at || '');
-  if (!pub || pub < built + 20 * 60 * 1000 || !win) return;
-  const { response } = await dialog.showMessageBox(win, { type: 'info', buttons: ['নতুন ভার্সন ডাউনলোড করুন', 'পরে'], defaultId: 0, cancelId: 1, title: 'TF Media Studio',
-    message: 'TF Media Studio-এর নতুন ভার্সন এসেছে', detail: 'আপনার কম্পিউটারের অ্যাপটি পুরোনো। নতুন সব সুবিধা ও ঠিক করা সমস্যা (ক্যাপশনের সীমা, সংবেদনশীল শব্দে স্টার, খবর বাছাই ইত্যাদি) পেতে নতুন Setup ডাউনলোড করে আবার ইনস্টল করুন — আপনার প্রজেক্ট ও সেটিংস থাকবে।' });
-  if (response === 0) shell.openExternal(RELEASE_PAGE);
+  const j = await r.json(); const assets = j.assets || [];
+  const vj = assets.find((a) => a.name === 'version.json'); const exe = assets.find((a) => /^TF-News-Studio-Setup\.exe$/i.test(a.name));
+  if (!vj || !exe) return;
+  const info = await (await net.fetch(vj.browser_download_url, { cache: 'no-store' })).json();
+  if (!info || !info.version || !/^[0-9a-f]{64}$/i.test(String(info.sha256 || ''))) return;
+  if (!newer(info.version, app.getVersion())) { if (upd.state !== 'error') { upd = { state: 'idle', version: '', notes: '', pct: 0, msg: '' }; pushUpd(); } return; }
+  updInfo = { version: String(info.version), sha256: String(info.sha256).toLowerCase(), url: exe.browser_download_url, size: exe.size || 0, notes: String(info.notes || '').slice(0, 400) };
+  upd = { state: 'available', version: updInfo.version, notes: updInfo.notes, pct: 0, msg: '' }; pushUpd();
 }
+const withTimeout = (p, ms, dflt) => Promise.race([p, new Promise((r) => setTimeout(() => r(dflt), ms))]);
+async function isExporting() {
+  try { if (!alive(views.news) || !views.news.webContents.getURL() || views.news.webContents.isLoading()) return false;
+    return !!(await withTimeout(views.news.webContents.executeJavaScript("!!(typeof exporting!=='undefined'&&exporting)", true), 2000, false)); } catch (e) { return false; } }
+async function installUpdate() {
+  if (!updInfo || upd.state === 'downloading' || upd.state === 'installing') return false;
+  if (job || await isExporting()) { upd.msg = 'ভিডিও এক্সপোর্ট চলছে — শেষ হলে আপডেট করুন'; pushUpd(); return false; }
+  const crypto = require('node:crypto');
+  const dest = path.join(app.getPath('temp'), 'TF-News-Studio-Setup-' + updInfo.version + '.exe');
+  upd = Object.assign({}, upd, { state: 'downloading', pct: 0, msg: '' }); pushUpd();
+  try {
+    const r = await net.fetch(updInfo.url, { cache: 'no-store' }); if (!r.ok || !r.body) throw new Error('download ' + r.status);
+    const total = +r.headers.get('content-length') || updInfo.size || 0; const h = crypto.createHash('sha256'); const out = fs.createWriteStream(dest);
+    let got = 0, last = 0; const rd = r.body.getReader();
+    for (;;) { const { done, value } = await rd.read(); if (done) break; const b = Buffer.from(value); h.update(b); got += b.length;
+      if (!out.write(b)) await new Promise((res) => out.once('drain', res));
+      const pct = total ? Math.floor(got / total * 100) : 0; if (pct !== last) { last = pct; upd.pct = pct; pushUpd(); } }
+    await new Promise((res, rej) => out.end((e) => (e ? rej(e) : res())));
+    if (h.digest('hex') !== updInfo.sha256) { try { fs.rmSync(dest, { force: true }); } catch (e) {} throw new Error('sha'); }
+    upd = Object.assign({}, upd, { state: 'installing', pct: 100 }); pushUpd();
+    try { await withTimeout(autosaveNews(), 8000, null); } catch (e) {}
+    if (SELFTEST) { upd.msg = 'TEST: verified ' + path.basename(dest); pushUpd(); return true; }   // build checks: never run an installer
+    const p = spawn(dest, ['/S', '--force-run'], { detached: true, stdio: 'ignore' }); p.unref();
+    setTimeout(() => app.quit(), 600);
+    return true;
+  } catch (e) {
+    console.error('update failed:', e && e.message);
+    upd = Object.assign({}, upd, { state: 'available', pct: 0, msg: e && e.message === 'sha' ? 'ডাউনলোড করা ফাইল যাচাইয়ে মেলেনি — আবার চেষ্টা করুন' : 'ডাউনলোড হয়নি — ইন্টারনেট দেখে আবার চেষ্টা করুন' }); pushUpd(); return false;
+  }
+}
+ipcMain.handle('upd:state', (e) => (from(e, 'bar') ? Object.assign({ current: app.getVersion() }, upd) : null));
+ipcMain.handle('upd:install', (e) => (from(e, 'bar') ? installUpdate().catch((err) => { console.error('update error:', err && err.message); return false; }) : false));
+ipcMain.handle('upd:check', async (e) => { if (!from(e, 'bar')) return null; try { await checkUpdate(); } catch (err) {} return Object.assign({ current: app.getVersion() }, upd); });
 
 /* ---------- sessions (network rules) ---------- */
 const CHROME = process.versions.chrome;
@@ -309,8 +364,7 @@ function uniquePath(dir, name) {
 }
 function handleDownload(item) {
   try {
-    const dir = path.join(app.getPath('downloads'), 'TF Media Studio');
-    fs.mkdirSync(dir, { recursive: true });
+    const dir = outDir();
     const p = uniquePath(dir, item.getFilename());
     item.setSavePath(p);
     item.once('done', (e, state) => { if (state === 'completed') say('সেভ হয়েছে: ' + path.basename(p), { folder: p }); else say('সেভ করা যায়নি'); });
@@ -374,6 +428,7 @@ async function fetchImage(imgUrl, pageUrl) {
 // a picture the apps can always use: JPEG/PNG up to 1600 px as data (no hotlink problems); other formats keep their link
 async function imageForApp(item) {
   if (!item.img) return '';
+  if (/^data:image\//.test(item.img)) return item.img;
   try {
     const { buf, mime } = await fetchImage(item.img, item.link);
     if (mime !== 'image/jpeg' && mime !== 'image/png') return item.img;
@@ -418,6 +473,7 @@ async function sendFromBasket(kind, onlyLink) {
   sendingNow = true;
   try { return await sendFromBasketNow(kind, onlyLink); } finally { sendingNow = false; }
 }
+let sendAspect = '';
 async function sendFromBasketNow(kind, onlyLink) {
   let list = onlyLink ? basket.filter((b) => keyOf(b.link) === keyOf(onlyLink)) : basket.slice();
   if (!list.length) { hubSay('আগে খবর বেছে নিন'); return; }
@@ -435,7 +491,7 @@ async function sendFromBasketNow(kind, onlyLink) {
     // picked while working on a project → the news go into that project; picked from the home screen → a new project
     // (the project that was open is saved to the home list first, never overwritten)
     if (returnTab === 'news' && loaded.news && !switching) { if (wc.isLoading()) await waitLoaded(wc); }
-    else await newProject('', { chooser: false });
+    else await newProject(sendAspect || '', { chooser: false });
   } else if (!loaded[target]) { loadApp(target); await waitLoaded(wc); }
   for (let i = 0; i < 50; i++) { try { if (await wc.executeJavaScript('!!window.__tfDesk')) break; } catch (e) {} await new Promise((r) => setTimeout(r, 100)); }
   const payload = JSON.stringify(out.map((x) => ({ title: x.title, link: x.link, img: x.img, desc: x.desc, text: x.text, srcName: x.srcName, date: x.date || 0 })));
@@ -500,7 +556,7 @@ function makeView(name, preload, extra) {
 }
 
 function createWindow() {
-  win = new BaseWindow({ width: 1366, height: 820, minWidth: 1040, minHeight: 620, title: 'TF Media Studio', icon: path.join(__dirname, 'logo.png'), backgroundColor: '#0a1330', show: false });
+  win = new BaseWindow({ width: 1366, height: 820, minWidth: 1040, minHeight: 620, title: APP_NAME, icon: path.join(__dirname, 'logo.png'), backgroundColor: '#0a1330', show: false });
   makeView('bar', 'bar-preload.js', { backgroundThrottling: false });
   makeView('home', 'home-preload.js', { backgroundThrottling: false });
   makeView('news', 'app-preload.js', { backgroundThrottling: false });
@@ -616,7 +672,7 @@ function pushHome() { if (alive(views.home)) views.home.webContents.send('home:s
    (photos, thumbnail background, voice) are only copied when they have changed (cheap signature first). */
 const SNAP_JS = `(async()=>{if(window.__tfSwitching)return null;try{save()}catch(e){}
   const v=id=>((document.getElementById(id)||{}).value||'');let th='';
-  try{if(typeof scenes!=='undefined'&&scenes.length){const c=document.createElement('canvas');const w=360;c.width=w;c.height=Math.max(1,Math.round(w*cv.height/cv.width));c.getContext('2d').drawImage(cv,0,0,c.width,c.height);th=c.toDataURL('image/jpeg',.72)}}catch(e){}
+  try{if(typeof scenes!=='undefined'&&scenes.length){let src=cv;if(typeof window.tfThDraw==='function'){const f=document.createElement('canvas');f.width=cv.width;f.height=cv.height;window.tfThDraw(f.getContext('2d'),f.width,f.height);src=f;}const c=document.createElement('canvas');const w=360;c.width=w;c.height=Math.max(1,Math.round(w*cv.height/cv.width));c.getContext('2d').drawImage(src,0,0,c.width,c.height);th=c.toDataURL('image/jpeg',.78)}}catch(e){}
   const G=(typeof GALLERY!=='undefined'?GALLERY:[]);let bg=null;try{bg=await IDB.get('thBg')}catch(e){}
   const galSig=G.map(x=>[x.name,x.kind,x.blob&&x.blob.size,x.group||''].join(':')).join('|')+'#'+(bg&&bg.size||0);
   const voiceSig=(typeof hasAudio!=='undefined'&&hasAudio&&audioEl.src)?audioEl.src:'';
@@ -751,7 +807,11 @@ ipcMain.handle('home:state', (e) => (from(e, 'home') ? { projects: listProjects(
 ipcMain.handle('home:new', async (e, kind) => {
   if (!from(e, 'home')) return false;
   kind = String(kind);
-  if (kind === 'video' || kind === 'short') { await newProject(kind === 'short' ? '9:16' : '16:9'); return true; }
+  if (kind === 'video' || kind === 'short') {
+    const asp = kind === 'short' ? '9:16' : '16:9';
+    if (basket.length) { returnTab = 'home'; sendAspect = asp; try { await sendFromBasket('video'); } finally { sendAspect = ''; } return true; }   // the picked news go into the new project
+    await newProject(asp); return true;
+  }
   if (kind === 'card') { showTab('post'); return true; }
   if (kind === 'viral') {               // 🎥 ভাইরাল ভিডিও কার্ড: the post maker opens straight on it
     showTab('post'); const wc = views.post.webContents; await waitLoaded(wc);
@@ -762,6 +822,16 @@ ipcMain.handle('home:new', async (e, kind) => {
   if (kind === 'live' || kind === 'reel') { setSub('live'); showTab('hub'); return true; }
   if (kind === 'paper') { setSub('paper'); showTab('hub'); return true; }
   return false;
+});
+ipcMain.handle('home:basket', (e) => (from(e, 'home') ? basketForHome() : null));
+ipcMain.handle('home:basket-remove', (e, link) => { if (!from(e, 'home')) return null; const k = keyOf(String(link)); basket = basket.filter((b) => keyOf(b.link) !== k); saveBasket(); pushState(); return true; });
+ipcMain.handle('home:basket-clear', (e) => { if (!from(e, 'home')) return null; basket = []; saveBasket(); pushState(); return true; });
+ipcMain.handle('home:add-link', async (e, url) => { if (!from(e, 'home')) return null; url = String(url || '').trim(); if (!isHttpUrl(url)) return { ok: false, msg: 'ঠিক লিংক দিন (https://… দিয়ে শুরু)' }; return collectStory(url); });
+ipcMain.handle('home:add-own', (e, o) => {
+  if (!from(e, 'home') || !o || typeof o !== 'object') return null;
+  const text = String(o.text || '').trim(); if (text.length < 20) return { ok: false, msg: 'খবরের লেখা দিন (অন্তত এক-দুই লাইন)' };
+  const title = String(o.title || '').trim() || text.split(/[।\n!?]/)[0].slice(0, 120);
+  return addToBasket({ own: true, link: 'https://tf.local/own/' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), title, text, desc: text.slice(0, 300), img: String(o.img || ''), srcName: 'নিজের লেখা', date: Date.now() });
 });
 ipcMain.handle('home:open', async (e, id) => {
   if (!from(e, 'home') || !validPid(id)) return false;
@@ -837,6 +907,41 @@ ipcMain.on('keys:set', (e, name, value) => {
   if (loaded[other] && alive(views[other])) views[other].webContents.send('keys:changed', name, value);
 });
 
+// the home screen's settings: one place for every API key (the key itself never goes back to the page, only a masked hint)
+ipcMain.handle('home:keys', (e) => { if (!from(e, 'home')) return null; const v = readVault().v; const o = {}; for (const n of KEY_NAMES) o[n] = v[n] ? '••••' + String(v[n]).slice(-4) : ''; return o; });
+ipcMain.handle('home:key-set', (e, name, value) => {
+  if (!from(e, 'home') || !KEY_NAMES.includes(name)) return false;
+  value = String(value || '').trim(); if (value.length > 400 || /\s/.test(value)) return false;
+  const o = readVault(); if (value) o.v[name] = value; else delete o.v[name]; o.seen[name] = true; writeVault(o);
+  for (const a of ['news', 'post']) if (loaded[a] && alive(views[a])) views[a].webContents.send('keys:changed', name, value);
+  return true;
+});
+// names and logos of each part, set from the home screen (written straight into that part's own storage)
+async function appReady(n) { if (!loaded[n]) loadApp(n); const wc = views[n].webContents; if (wc.isLoading()) await waitLoaded(wc); for (let i = 0; i < 60; i++) { try { if (await wc.executeJavaScript('document.readyState==="complete"&&!!window.__tfDesk')) break; } catch (e) {} await new Promise((r) => setTimeout(r, 150)); } return wc; }
+ipcMain.handle('home:brand', async (e, o) => {
+  if (!from(e, 'home')) return null;
+  try {
+    const nw = await appReady('news'), pw = await appReady('post');
+    if (o && typeof o === 'object') {
+      if (typeof o.news === 'string') await nw.executeJavaScript(`(()=>{settings.brand=${JSON.stringify(o.news.trim().slice(0, 60))};try{save()}catch(e){}try{const b=document.getElementById('brand');if(b)b.value=settings.brand}catch(e){}dirty=true;return 1})()`, true);
+      if (typeof o.post === 'string') await pw.executeJavaScript(`(()=>{try{localStorage.setItem('tfcr_fbPageName',JSON.stringify(${JSON.stringify(o.post.trim().slice(0, 60))}))}catch(e){}return 1})()`, true);
+      if (typeof o.logo === 'string' && /^data:image\/(png|jpeg|webp);base64,/.test(o.logo) && o.logo.length < 8 * 1024 * 1024)
+        await nw.executeJavaScript(`(async()=>{const b=await (await fetch(${JSON.stringify(o.logo)})).blob();await IDB.set('logo',b);logoImg=await blobImg(b);dirty=true;return 1})()`, true);
+    }
+    const news = await nw.executeJavaScript('settings.brand||""', true);
+    const post = await pw.executeJavaScript("(()=>{try{return JSON.parse(localStorage.getItem('tfcr_fbPageName')||'\"\"')}catch(e){return ''}})()", true);
+    const hasLogo = await nw.executeJavaScript('!!logoImg', true);
+    return { news, post, hasLogo };
+  } catch (err) { return null; }
+});
+ipcMain.handle('home:exp', (e, o) => { if (!from(e, 'home')) return null; if (o && typeof o === 'object') { expCfg = cleanExp(Object.assign({}, expCfg, o)); saveSettings(); } return Object.assign({}, expCfg, { shown: expCfg.dir || defaultOutDir(), version: app.getVersion() }); });
+ipcMain.handle('home:pick-dir', async (e) => {
+  if (!from(e, 'home')) return null;
+  if (SELFTEST && process.env.TF_TEST_PROFILE) { const d = path.join(process.env.TF_TEST_PROFILE, 'chosen-folder'); fs.mkdirSync(d, { recursive: true }); return d; }
+  const r = await dialog.showOpenDialog(win, { title: 'ভিডিও কোথায় সেভ হবে', defaultPath: expCfg.dir || defaultOutDir(), properties: ['openDirectory', 'createDirectory'] });
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+});
+
 /* ---------- fast render engine (FFmpeg) ---------- */
 // The apps draw every frame themselves (deterministic) and hand them over here; FFmpeg turns them into an MP4
 // together with the mixed audio. This is several times faster than recording in real time and never drops frames.
@@ -852,6 +957,30 @@ function getFfmpeg() {
   return ffmpegBin;
 }
 let job = null;
+// faster export: use the graphics card's video encoder when this computer has one that really works (tested once with a tiny clip),
+// otherwise the normal x264 encoder. NVIDIA (nvenc), Intel (qsv), AMD (amf).
+let hwEnc = null;
+function probeHw() {
+  if (hwEnc) return hwEnc;
+  hwEnc = (async () => {
+    const bin = getFfmpeg(); if (!bin || process.env.TF_NO_HW === '1') return '';
+    const { spawnSync } = require('node:child_process');
+    for (const enc of ['h264_nvenc', 'h264_qsv', 'h264_amf']) {
+      try {
+        const r = spawnSync(bin, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=640x360:d=0.2', '-pix_fmt', 'yuv420p', '-c:v', enc, '-f', 'null', '-'], { timeout: 8000, windowsHide: true });
+        if (r.status === 0) return enc;
+      } catch (e) {}
+    }
+    return '';
+  })();
+  return hwEnc;
+}
+function vArgs(enc, fps) {
+  if (enc === 'h264_nvenc') return ['-c:v', 'h264_nvenc', '-preset', 'p5', '-rc', 'vbr', '-cq', '21', '-b:v', '0', '-r', String(fps), '-g', String(fps * 2)];
+  if (enc === 'h264_qsv') return ['-c:v', 'h264_qsv', '-preset', 'faster', '-global_quality', '22', '-r', String(fps), '-g', String(fps * 2)];
+  if (enc === 'h264_amf') return ['-c:v', 'h264_amf', '-quality', 'speed', '-rc', 'cqp', '-qp_i', '20', '-qp_p', '22', '-r', String(fps), '-g', String(fps * 2)];
+  return ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-r', String(fps), '-g', String(fps * 2)];
+}
 function cleanJob() { if (!job) return; const d = job.dir; job = null; try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) {} }
 const fromApp = (e) => from(e, 'news') || from(e, 'post');
 ipcMain.handle('render:available', (e) => (fromApp(e) ? !!getFfmpeg() : false));
@@ -869,11 +998,12 @@ ipcMain.handle('render:start', async (e, o) => {
     if (wav) fs.writeFileSync(wavPath, wav);
     const args = ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', 'pipe:0'];
     if (wav) args.push('-i', wavPath);
-    args.push('-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-r', String(fps), '-g', String(fps * 2));
+    const enc = await probeHw();
+    args.push('-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p', ...vArgs(enc, fps));
     if (wav) args.push('-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-shortest'); else args.push('-an');
     args.push('-movflags', '+faststart', out);
     const proc = spawn(bin, args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
-    const j = { proc, dir, out, err: '', name: String(o.name || 'video').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').slice(0, 100) || 'video' };
+    const j = { proc, dir, out, err: '', enc: enc || 'libx264', name: String(o.name || 'video').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').slice(0, 100) || 'video' };
     j.done = new Promise((res) => { proc.on('close', (code) => res(code)); proc.on('error', () => res(-1)); });
     proc.stderr.on('data', (d) => { j.err = (j.err + d).slice(-1500); });
     proc.stdin.on('error', () => {});
@@ -894,19 +1024,35 @@ ipcMain.handle('render:finish', async (e, opts) => {
   const j = job;
   try { j.proc.stdin.end(); } catch (err) {}
   const code = await j.done;
-  if (code !== 0 || !fs.existsSync(j.out)) { const m = j.err; cleanJob(); return { ok: false, msg: 'ভিডিও বানানো যায়নি' + (m ? ' (' + m.split('\n').pop().slice(0, 120) + ')' : '') }; }
+  if (code !== 0 || !fs.existsSync(j.out)) { const m = j.err; if (j.enc !== 'libx264') hwEnc = Promise.resolve(''); cleanJob(); return { ok: false, msg: 'ভিডিও বানানো যায়নি' + (m ? ' (' + m.split('\n').pop().slice(0, 120) + ')' : '') }; }
   if (opts && opts.bytes === true) {                       // the app wants the finished file itself (reel preview / share)
     try { const data = fs.readFileSync(j.out); cleanJob(); return { ok: true, bytes: data }; } catch (err) { cleanJob(); return { ok: false, msg: 'ফাইল পড়া যায়নি' }; }
   }
   try {
-    const dir = path.join(app.getPath('downloads'), 'TF Media Studio'); fs.mkdirSync(dir, { recursive: true });
+    const dir = outDir();
     const dest = uniquePath(dir, j.name.replace(/\.mp4$/i, '') + '.mp4');
     try { fs.renameSync(j.out, dest); } catch (err) { fs.copyFileSync(j.out, dest); }
-    cleanJob();
+    cleanJob(); lastOut = dest;
     say('ভিডিও সেভ হয়েছে: ' + path.basename(dest), { folder: dest });
     return { ok: true, path: dest };
   } catch (err) { cleanJob(); return { ok: false, msg: 'ফাইল সেভ করা যায়নি' }; }
 });
+let lastOut = '';
+ipcMain.handle('exp:get', (e) => (fromApp(e) ? Object.assign({}, expCfg, { shown: expCfg.dir || defaultOutDir() }) : null));
+ipcMain.handle('exp:set', (e, o) => { if (!fromApp(e) || !o || typeof o !== 'object') return null; expCfg = cleanExp(Object.assign({}, expCfg, o)); saveSettings(); return Object.assign({}, expCfg, { shown: expCfg.dir || defaultOutDir() }); });
+ipcMain.handle('exp:pick-dir', async (e) => {
+  if (!fromApp(e)) return null;
+  if (SELFTEST && process.env.TF_TEST_PROFILE) { const d = path.join(process.env.TF_TEST_PROFILE, 'chosen-folder'); fs.mkdirSync(d, { recursive: true }); return d; }   // build checks: no real dialog
+  const r = await dialog.showOpenDialog(win, { title: 'ভিডিও কোথায় সেভ হবে', defaultPath: expCfg.dir || defaultOutDir(), properties: ['openDirectory', 'createDirectory'] });
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+});
+// the thumbnail picture is saved next to the video it belongs to (only for the video just made)
+ipcMain.handle('render:thumb', (e, videoPath, buf) => {
+  if (!fromApp(e) || !lastOut || videoPath !== lastOut || !buf) return null;
+  const b = Buffer.from(buf); if (b.length > 30 * 1024 * 1024 || b[0] !== 0x89 || b[1] !== 0x50) return null;   // PNG only
+  try { const dest = uniquePath(path.dirname(lastOut), path.basename(lastOut, '.mp4') + '-thumbnail.png'); fs.writeFileSync(dest, b); return dest; } catch (err) { return null; }
+});
+ipcMain.handle('exp:show', (e, p) => { if (fromApp(e) && p && (p === lastOut || (fs.existsSync(p) && path.dirname(p) === path.dirname(lastOut)))) shell.showItemInFolder(p); return true; });
 ipcMain.handle('render:cancel', (e) => { if (!fromApp(e) || !job) return false; try { job.proc.kill(); } catch (err) {} cleanJob(); return true; });
 
 /* ---------- start ---------- */
@@ -930,7 +1076,7 @@ else {
     registerThumbProtocol(session.fromPartition(PARTS.hub));
     setupPaperSession(session.fromPartition(PARTS.paper));
     createWindow();
-    if (!SELFTEST) setTimeout(() => checkUpdate().catch(() => {}), 8000);
+    if (!SELFTEST) { setTimeout(() => checkUpdate().catch(() => {}), 8000); setInterval(() => checkUpdate().catch(() => {}), 2 * 60 * 60 * 1000); }
     for (const t of Object.keys(views)) views[t].webContents.on('before-input-event', (e, inp) => {
       if (inp.type !== 'keyDown' || !inp.control) return;
       const i = ['1', '2', '3'].indexOf(inp.key); if (i >= 0) showTab(TABS[i]);

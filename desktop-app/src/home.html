@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="bn"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: file:">
-<title>TF Media Studio</title>
+<title>TF News Studio</title>
 <style>
 :root{--bg:#070d22;--panel:#0d1736;--panel2:#12204a;--ink:#eef2ff;--mute:#8d9cc6;--gold:#f5bd3c;--teal:#1fb6a6;--red:#e5391b;--line:rgba(255,255,255,.08)}
 *{box-sizing:border-box;margin:0;font-family:"Noto Sans Bengali","Nirmala UI","Segoe UI",sans-serif;user-select:none}
@@ -54,30 +54,80 @@ h2{font-size:15px;font-weight:700;color:var(--mute);letter-spacing:.3px;margin-b
 .empty svg{width:44px;height:44px;margin-bottom:10px;color:#2f416f}
 #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#0d1736;border:1px solid var(--teal);padding:10px 18px;border-radius:12px;font-size:14px;display:none;box-shadow:0 10px 30px rgba(0,0,0,.5)}
 @media (max-width:1180px){.create{grid-template-columns:repeat(4,1fr)}}
+.lay{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:28px;align-items:start}
+.src{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:34px}
+.s4{position:relative;min-height:150px;border-radius:18px;border:1px solid var(--line);background:linear-gradient(160deg,var(--panel2),var(--panel));color:var(--ink);padding:16px;display:flex;flex-direction:column;gap:10px;text-align:left;font:inherit}
+button.s4{cursor:pointer;transition:transform .18s,box-shadow .18s,border-color .18s}button.s4:hover{transform:translateY(-3px);border-color:rgba(255,255,255,.2);box-shadow:0 14px 30px rgba(0,0,0,.45)}
+.s4 .ic{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;background:rgba(255,255,255,.08)}.s4 b{font-size:15.5px;font-weight:700}.s4 small{font-size:12.5px;color:var(--mute);line-height:1.5}
+.s4 input,.s4 textarea{width:100%;background:#050a1a;border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:8px 10px;font:inherit;font-size:13.5px;outline:none;user-select:text;resize:vertical}
+.s4 input:focus,.s4 textarea:focus{border-color:var(--teal)}
+.sm{border:1px solid var(--line);background:rgba(255,255,255,.08);color:var(--ink);padding:7px 12px;border-radius:9px;font:inherit;font-size:13px;font-weight:700;cursor:pointer}.sm:hover{background:rgba(255,255,255,.14)}.sm.go{background:var(--teal);border-color:var(--teal);color:#032b27}
+.side{position:sticky;top:20px;border-radius:18px;border:1px solid var(--line);background:var(--panel);padding:16px;display:flex;flex-direction:column;gap:10px;max-height:calc(100vh - 40px)}
+.side h2{margin:0;display:flex;align-items:center;gap:8px}.side h2 span{background:var(--gold);color:#1b1500;border-radius:999px;font-size:12px;padding:0 8px}
+#bl{overflow-y:auto;display:flex;flex-direction:column;gap:8px;min-height:60px;flex:1}
+.bi{display:flex;gap:10px;align-items:flex-start;background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:12px;padding:9px 10px}
+.bi .t{flex:1;font-size:13.5px;font-weight:600;line-height:1.45}.bi .t i{display:block;font-style:normal;font-size:11.5px;color:var(--mute);font-weight:500;margin-top:3px}
+.bi button{border:0;background:transparent;color:var(--mute);cursor:pointer;font-size:18px;line-height:1}.bi button:hover{color:var(--red)}
+.be{color:var(--mute);font-size:13.5px;line-height:1.6;border:1px dashed rgba(255,255,255,.14);border-radius:12px;padding:16px;text-align:center}
+.mk{display:grid;grid-template-columns:1fr 1fr;gap:8px}.mk button{height:64px;border-radius:14px;border:0;font:inherit;font-size:14.5px;font-weight:800;cursor:pointer;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.mk button small{font-size:11.5px;font-weight:600;opacity:.85}.mk .v{background:linear-gradient(150deg,#ff5a36,#c8261a)}.mk .sh{background:linear-gradient(150deg,#1c3a7a,#1a5f86)}
+.mk button:hover{filter:brightness(1.08)}
+#setOv{position:fixed;inset:0;background:rgba(3,6,16,.75);display:none;align-items:center;justify-content:center;z-index:20}#setOv.on{display:flex}
+#setOv .bx{width:min(560px,94vw);max-height:90vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:22px}
+#setOv h3{font-size:19px;margin-bottom:14px}#setOv h4{font-size:13.5px;color:var(--mute);margin:16px 0 8px}
+#setOv .kr{display:grid;grid-template-columns:110px 1fr auto;gap:8px;align-items:center;margin-bottom:8px;font-size:14px}
+#setOv input{background:#050a1a;border:1px solid var(--line);color:var(--ink);border-radius:9px;padding:8px 10px;font:inherit;font-size:13.5px;outline:none;user-select:text}
+#setOv select{background:#050a1a;border:1px solid var(--line);color:var(--ink);border-radius:9px;padding:7px 10px;font:inherit}
+#setOv .ft{display:flex;justify-content:flex-end;margin-top:16px}
 </style></head>
 <body>
 <div class="wrap">
  <div class="top">
   <img src="logo.png" alt="">
-  <h1><i>TF</i> Media Studio</h1>
+  <h1><i>TF</i> News Studio</h1>
   <div class="sp"></div>
+  <button class="ghost" id="setB" title="সেটিংস"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>সেটিংস</button>
   <button class="ghost" id="imp"><svg viewBox="0 0 24 24"><path d="M4 20h16"/><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v7H4z"/></svg>প্রজেক্ট ফাইল খুলুন</button>
  </div>
 
- <h2>নতুন প্রজেক্ট</h2>
- <div class="create">
-  <button class="c hero" data-k="video"><span class="ic"><svg viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M10 9.3v5.4l4.6-2.7z"/></svg></span><span class="r">১৬:৯</span><b>নিউজ ভিডিও</b></button>
-  <button class="c t1" data-k="short"><span class="ic"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 10v4l3-2z"/></svg></span><span class="r">৯:১৬</span><b>শর্টস ভিডিও</b></button>
-  <button class="c t2" data-k="reel"><span class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 8h18M8 3l3 5M14 3l3 5"/><path d="M10.5 12.5v4l3.5-2z"/></svg></span><b>নিউজ রিল</b></button>
-  <button class="c t3" data-k="card"><span class="ic"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><circle cx="9" cy="9" r="1.7"/><path d="M4 17l5-5 4 4 2.5-2.5L20 18"/></svg></span><b>ফটো কার্ড</b></button>
-  <button class="c t4" data-k="live"><span class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19 5a10 10 0 0 1 0 14M5 19A10 10 0 0 1 5 5"/></svg></span><b>লাইভ খবর</b></button>
-  <button class="c t5" data-k="paper"><span class="ic"><svg viewBox="0 0 24 24"><path d="M4 5h13a3 3 0 0 1 3 3v11H7a3 3 0 0 1-3-3z"/><path d="M8 9h8M8 13h8M8 17h4"/></svg></span><b>পত্রিকা</b></button>
-  <button class="c t6" data-k="viral"><span class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M10 8.5v7l6-3.5z"/></svg></span><span class="r">নতুন</span><b>ভাইরাল ভিডিও কার্ড</b></button>
+ <div class="lay"><div class="main">
+ <h2>খবর বাছাই — যেকোনো উৎস থেকে, একসাথে কয়েকটি</h2>
+ <div class="src">
+  <button class="s4" data-k="live"><span class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19 5a10 10 0 0 1 0 14M5 19A10 10 0 0 1 5 5"/></svg></span><b>অটো খবর</b><small>প্রতি ১০ মিনিটে নিজে থেকে আপডেট হওয়া খবর থেকে বাছুন</small></button>
+  <button class="s4" data-k="paper"><span class="ic"><svg viewBox="0 0 24 24"><path d="M4 5h13a3 3 0 0 1 3 3v11H7a3 3 0 0 1-3-3z"/><path d="M8 9h8M8 13h8M8 17h4"/></svg></span><b>পত্রিকা ব্রাউজ</b><small>যেকোনো পত্রিকা খুলে খবরে ক্লিক করে বাছুন</small></button>
+  <div class="s4"><span class="ic"><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></span><b>লিংক পেস্ট</b>
+   <input id="lnk" placeholder="https://… খবরের লিংক" spellcheck="false"><button class="sm go" id="lnkAdd" type="button">যোগ করুন</button></div>
+  <div class="s4"><span class="ic"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/></svg></span><b>নিজের লেখা</b>
+   <textarea id="ownT" rows="2" placeholder="খবরের লেখা পেস্ট করুন"></textarea>
+   <div style="display:flex;gap:6px;align-items:center"><button class="sm" id="ownPic" type="button">ছবি দিন</button><span id="ownPicN" style="font-size:12px;color:var(--mute);flex:1"></span><button class="sm go" id="ownAdd" type="button">যোগ করুন</button></div>
+   <input type="file" id="ownF" accept="image/jpeg,image/png,image/webp" hidden></div>
  </div>
-
  <div class="ph"><h2>সাম্প্রতিক প্রজেক্ট</h2><span class="n" id="cnt"></span><div class="sp"></div><input class="q" id="q" placeholder="প্রজেক্ট খুঁজুন" spellcheck="false"></div>
  <div id="list"></div>
+ </div>
+ <aside class="side">
+  <h2>বাছাই করা খবর <span id="bc">০</span></h2>
+  <div id="bl"></div>
+  <div class="mk"><button class="v" data-k="video" type="button">নিউজ ভিডিও<small>১৬:৯</small></button><button class="sh" data-k="short" type="button">শর্টস ভিডিও<small>৯:১৬</small></button></div>
+  <button class="sm" id="bclr" type="button" style="align-self:flex-end;display:none">সব মুছুন</button>
+ </aside></div>
 </div>
+<div id="setOv"><div class="bx" role="dialog" aria-label="সেটিংস"><h3>সেটিংস</h3>
+ <h4>API কী (সব অংশে একসাথে কাজ করবে)</h4>
+ <div class="kr"><span>Gemini</span><input id="k_gemini" placeholder="নতুন কী" spellcheck="false"><button class="sm" data-key="gemini" type="button">সেভ</button></div>
+ <div class="kr"><span>Claude</span><input id="k_claude" placeholder="নতুন কী" spellcheck="false"><button class="sm" data-key="claude" type="button">সেভ</button></div>
+ <div class="kr"><span>Cartesia (ভয়েস)</span><input id="k_cartesia" placeholder="নতুন কী" spellcheck="false"><button class="sm" data-key="cartesia" type="button">সেভ</button></div>
+ <h4>নাম ও লোগো (প্রতিটি অংশের আলাদা)</h4>
+ <div class="kr"><span>ভিডিওর চ্যানেল</span><input id="b_news" placeholder="চ্যানেলের নাম"><button class="sm" id="b_newsS" type="button">সেভ</button></div>
+ <div class="kr"><span>ভিডিওর লোগো</span><span id="b_logo" style="font-size:12.5px"></span><button class="sm" id="b_logoB" type="button">লোগো দিন</button></div>
+ <div class="kr"><span>পোস্ট ও রিলের পেজ</span><input id="b_post" placeholder="পেজের নাম"><button class="sm" id="b_postS" type="button">সেভ</button></div>
+ <input type="file" id="b_logoF" accept="image/png,image/jpeg,image/webp" hidden>
+ <h4>এক্সপোর্ট (ভিডিও ডাউনলোড)</h4>
+ <div class="kr"><span>মাপ</span><select id="e_res"><option value="720">৭২০p</option><option value="1080">১০৮০p</option></select><span></span></div>
+ <div class="kr"><span>FPS</span><select id="e_fps"><option>24</option><option>25</option><option>30</option><option>60</option></select><span></span></div>
+ <div class="kr"><span>ফোল্ডার</span><span id="e_dir" style="font-size:12.5px;word-break:break-all"></span><button class="sm" id="e_pick" type="button">বদলান</button></div>
+ <h4>অ্যাপ</h4><div style="font-size:13.5px" id="s_ver"></div>
+ <div class="ft"><button class="sm go" id="setX" type="button">বন্ধ</button></div></div></div>
 <div id="toast"></div>
 <script>
 const $=s=>document.querySelector(s),BN='০১২৩৪৫৬৭৮৯',bn=x=>String(x).replace(/\d/g,d=>BN[d]);
@@ -115,7 +165,28 @@ $('#list').onclick=async e=>{const card=e.target.closest('.p');if(!card)return;c
   if(renaming)return;
   await home.open(id)};
 $('#list').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.classList.contains('p'))home.open(e.target.dataset.id)});
-document.querySelectorAll('.c').forEach(b=>b.onclick=()=>home.create(b.dataset.k));
+document.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>home.create(b.dataset.k));
+let B=[];function renderB(){$('#bc').textContent=bn(B.length);$('#bclr').style.display=B.length?'':'none';
+  $('#bl').innerHTML=B.length?B.map(x=>`<div class="bi"><div class="t">${esc(x.title)}<i>${esc(x.srcName||'')}${x.hasImg?' · ছবিসহ':' · ছবি নেই'}</i></div><button data-rm="${esc(x.link)}" title="সরান">×</button></div>`).join(''):'<div class="be">এখনো কোনো খবর বাছাই হয়নি।<br>বাম পাশের যেকোনো উৎস থেকে খবর যোগ করুন — সব এখানে জমা হবে।</div>';}
+$('#bl').onclick=async e=>{const b=e.target.closest('[data-rm]');if(b)await home.removeItem(b.dataset.rm)};
+$('#bclr').onclick=()=>home.clearBasket();
+home.onBasket(b=>{B=b||[];renderB()});home.basket().then(b=>{B=b||[];renderB()});
+$('#lnkAdd').onclick=async()=>{const u=$('#lnk').value.trim();if(!u)return;$('#lnkAdd').disabled=true;toast('খবর আনা হচ্ছে…');const r=await home.addLink(u);$('#lnkAdd').disabled=false;toast(r&&r.msg||'যোগ করা যায়নি');if(r&&r.ok)$('#lnk').value=''};
+$('#lnk').onkeydown=e=>{if(e.key==='Enter')$('#lnkAdd').click()};
+let ownImg='';$('#ownPic').onclick=()=>$('#ownF').click();
+$('#ownF').onchange=()=>{const f=$('#ownF').files[0];if(!f)return;const im=new Image();im.onload=()=>{const k=Math.min(1,1600/Math.max(im.width,im.height));const c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);ownImg=c.toDataURL('image/jpeg',.88);$('#ownPicN').textContent='ছবি দেওয়া হয়েছে ✓';URL.revokeObjectURL(im.src)};im.src=URL.createObjectURL(f)};
+$('#ownAdd').onclick=async()=>{const r=await home.addOwn({text:$('#ownT').value,img:ownImg});toast(r&&r.msg||'যোগ করা যায়নি');if(r&&r.ok){$('#ownT').value='';ownImg='';$('#ownPicN').textContent=''}};
+async function openSet(){const k=await home.keys();['gemini','claude','cartesia'].forEach(n=>{const i=$('#k_'+n);i.value='';i.placeholder=k&&k[n]?'সেভ করা আছে '+k[n]+' — বদলাতে নতুন কী দিন':'কী দিন'});
+  const x=await home.exp();$('#e_res').value=String(x.res);$('#e_fps').value=String(x.fps);$('#e_dir').textContent=x.shown;$('#s_ver').textContent='ভার্সন '+bn(x.version||'')+' — নতুন ভার্সন এলে উপরের বারে আপডেটের বোতাম আসবে';$('#setOv').classList.add('on')}
+async function loadBrand(){const b=await home.brand();if(!b)return;$('#b_news').value=b.news||'';$('#b_post').value=b.post||'';$('#b_logo').textContent=b.hasLogo?'লোগো দেওয়া আছে ✓':'লোগো নেই';}
+$('#b_newsS').onclick=async()=>{await home.brand({news:$('#b_news').value});toast('নাম সেভ হয়েছে ✓');loadBrand()};
+$('#b_postS').onclick=async()=>{await home.brand({post:$('#b_post').value});toast('নাম সেভ হয়েছে ✓');loadBrand()};
+$('#b_logoB').onclick=()=>$('#b_logoF').click();
+$('#b_logoF').onchange=()=>{const f=$('#b_logoF').files[0];if(!f)return;const r=new FileReader();r.onload=async()=>{await home.brand({logo:String(r.result)});toast('লোগো সেভ হয়েছে ✓');loadBrand()};r.readAsDataURL(f)};
+$('#setB').onclick=()=>{openSet();loadBrand()};$('#setX').onclick=()=>$('#setOv').classList.remove('on');$('#setOv').onclick=e=>{if(e.target.id==='setOv')$('#setOv').classList.remove('on')};
+document.querySelectorAll('#setOv [data-key]').forEach(b=>b.onclick=async()=>{const n=b.dataset.key,v=$('#k_'+n).value.trim();if(!v)return;const ok=await home.setKey(n,v);toast(ok?'কী সেভ হয়েছে ✓':'কী ঠিক নয়');openSet()});
+$('#e_res').onchange=()=>home.exp({res:+$('#e_res').value});$('#e_fps').onchange=()=>home.exp({fps:+$('#e_fps').value});
+$('#e_pick').onclick=async()=>{const d=await home.pickDir();if(d){const x=await home.exp({dir:d});$('#e_dir').textContent=x.shown}};
 $('#imp').onclick=async()=>{const ok=await home.importFile();if(ok===false)toast('ফাইলটি খোলা যায়নি')};
 $('#q').oninput=render;
 home.onState(s=>{P=s.projects||[];if(!renaming)render()});

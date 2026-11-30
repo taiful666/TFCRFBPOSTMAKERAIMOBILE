@@ -96,7 +96,9 @@ function hubState() {
     canFwd: !!(pv && pv.navigationHistory.canGoForward())
   };
 }
+function basketForHome() { return basket.map((b) => ({ title: b.title, link: b.link, img: /^https?:/.test(b.img) ? b.img : '', hasImg: !!b.img, srcName: b.own ? 'নিজের লেখা' : b.srcName, own: !!b.own, ready: !!(b.text && b.text.length > 80) })); }
 function pushState() {
+  try { if (alive(views.home)) views.home.webContents.send('home:basket', basketForHome()); } catch (e) {}
   if (alive(views.bar)) views.bar.webContents.send('tf:state', { tab: activeTab, count: basket.length });
   if (alive(views.hub)) views.hub.webContents.send('hub:state', hubState());
 }
@@ -162,11 +164,13 @@ function saveBasket() { try { fs.writeFileSync(basketFile(), JSON.stringify(bask
 function normItem(x) {
   if (!x || typeof x !== 'object' || !isHttpUrl(x.link) || typeof x.title !== 'string') return null;
   const t = (v, n) => String(v == null ? '' : v).slice(0, n);
+  const own = !!x.own && /^https:\/\/tf\.local\/own\//.test(x.link);   // the user's own writing (no web page behind it)
+  const ownImg = own && typeof x.img === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(x.img) && x.img.length < 11 * 1024 * 1024 ? x.img : '';
   const date = typeof x.date === 'number' ? x.date : (x.date ? Date.parse(x.date) || 0 : 0);
   return {
     title: t(x.title, 300).replace(/\s+/g, ' ').trim(), link: t(x.link, 2000),
-    img: isHttpUrl(x.img) ? t(x.img, 2000) : '', desc: t(x.desc, 600), text: t(x.text, 20000),
-    srcName: t(x.srcName, 80), src: t(x.src, 40), date
+    img: ownImg || (isHttpUrl(x.img) ? t(x.img, 2000) : ''), desc: t(x.desc, 600), text: t(x.text, 20000),
+    srcName: t(x.srcName, 80), src: t(x.src, 40), date, own
   };
 }
 function addToBasket(raw) {
@@ -186,7 +190,7 @@ function addToBasket(raw) {
    works for sites that build the page with JavaScript), so "ভিডিও বানান" later is quick and never depends on a proxy. */
 const reading = new Map(); let readActive = 0; const readQueue = [];
 function enrich(it) {
-  if (!it || (it.text && it.text.length > 250)) return Promise.resolve();
+  if (!it || it.own || (it.text && it.text.length > 250)) return Promise.resolve();
   const k = keyOf(it.link); if (reading.has(k)) return reading.get(k);
   const p = new Promise((res) => { readQueue.push({ it, res }); pumpRead(); });
   reading.set(k, p); p.finally(() => reading.delete(k));
@@ -424,6 +428,7 @@ async function fetchImage(imgUrl, pageUrl) {
 // a picture the apps can always use: JPEG/PNG up to 1600 px as data (no hotlink problems); other formats keep their link
 async function imageForApp(item) {
   if (!item.img) return '';
+  if (/^data:image\//.test(item.img)) return item.img;
   try {
     const { buf, mime } = await fetchImage(item.img, item.link);
     if (mime !== 'image/jpeg' && mime !== 'image/png') return item.img;
@@ -468,6 +473,7 @@ async function sendFromBasket(kind, onlyLink) {
   sendingNow = true;
   try { return await sendFromBasketNow(kind, onlyLink); } finally { sendingNow = false; }
 }
+let sendAspect = '';
 async function sendFromBasketNow(kind, onlyLink) {
   let list = onlyLink ? basket.filter((b) => keyOf(b.link) === keyOf(onlyLink)) : basket.slice();
   if (!list.length) { hubSay('আগে খবর বেছে নিন'); return; }
@@ -485,7 +491,7 @@ async function sendFromBasketNow(kind, onlyLink) {
     // picked while working on a project → the news go into that project; picked from the home screen → a new project
     // (the project that was open is saved to the home list first, never overwritten)
     if (returnTab === 'news' && loaded.news && !switching) { if (wc.isLoading()) await waitLoaded(wc); }
-    else await newProject('', { chooser: false });
+    else await newProject(sendAspect || '', { chooser: false });
   } else if (!loaded[target]) { loadApp(target); await waitLoaded(wc); }
   for (let i = 0; i < 50; i++) { try { if (await wc.executeJavaScript('!!window.__tfDesk')) break; } catch (e) {} await new Promise((r) => setTimeout(r, 100)); }
   const payload = JSON.stringify(out.map((x) => ({ title: x.title, link: x.link, img: x.img, desc: x.desc, text: x.text, srcName: x.srcName, date: x.date || 0 })));
@@ -801,7 +807,11 @@ ipcMain.handle('home:state', (e) => (from(e, 'home') ? { projects: listProjects(
 ipcMain.handle('home:new', async (e, kind) => {
   if (!from(e, 'home')) return false;
   kind = String(kind);
-  if (kind === 'video' || kind === 'short') { await newProject(kind === 'short' ? '9:16' : '16:9'); return true; }
+  if (kind === 'video' || kind === 'short') {
+    const asp = kind === 'short' ? '9:16' : '16:9';
+    if (basket.length) { returnTab = 'home'; sendAspect = asp; try { await sendFromBasket('video'); } finally { sendAspect = ''; } return true; }   // the picked news go into the new project
+    await newProject(asp); return true;
+  }
   if (kind === 'card') { showTab('post'); return true; }
   if (kind === 'viral') {               // 🎥 ভাইরাল ভিডিও কার্ড: the post maker opens straight on it
     showTab('post'); const wc = views.post.webContents; await waitLoaded(wc);
@@ -812,6 +822,16 @@ ipcMain.handle('home:new', async (e, kind) => {
   if (kind === 'live' || kind === 'reel') { setSub('live'); showTab('hub'); return true; }
   if (kind === 'paper') { setSub('paper'); showTab('hub'); return true; }
   return false;
+});
+ipcMain.handle('home:basket', (e) => (from(e, 'home') ? basketForHome() : null));
+ipcMain.handle('home:basket-remove', (e, link) => { if (!from(e, 'home')) return null; const k = keyOf(String(link)); basket = basket.filter((b) => keyOf(b.link) !== k); saveBasket(); pushState(); return true; });
+ipcMain.handle('home:basket-clear', (e) => { if (!from(e, 'home')) return null; basket = []; saveBasket(); pushState(); return true; });
+ipcMain.handle('home:add-link', async (e, url) => { if (!from(e, 'home')) return null; url = String(url || '').trim(); if (!isHttpUrl(url)) return { ok: false, msg: 'ঠিক লিংক দিন (https://… দিয়ে শুরু)' }; return collectStory(url); });
+ipcMain.handle('home:add-own', (e, o) => {
+  if (!from(e, 'home') || !o || typeof o !== 'object') return null;
+  const text = String(o.text || '').trim(); if (text.length < 20) return { ok: false, msg: 'খবরের লেখা দিন (অন্তত এক-দুই লাইন)' };
+  const title = String(o.title || '').trim() || text.split(/[।\n!?]/)[0].slice(0, 120);
+  return addToBasket({ own: true, link: 'https://tf.local/own/' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), title, text, desc: text.slice(0, 300), img: String(o.img || ''), srcName: 'নিজের লেখা', date: Date.now() });
 });
 ipcMain.handle('home:open', async (e, id) => {
   if (!from(e, 'home') || !validPid(id)) return false;
@@ -885,6 +905,23 @@ ipcMain.on('keys:set', (e, name, value) => {
   const o = readVault(); if (value) o.v[name] = value; else delete o.v[name]; o.seen[name] = true; writeVault(o);
   const other = from(e, 'news') ? 'post' : 'news';   // keep the other app's copy in step
   if (loaded[other] && alive(views[other])) views[other].webContents.send('keys:changed', name, value);
+});
+
+// the home screen's settings: one place for every API key (the key itself never goes back to the page, only a masked hint)
+ipcMain.handle('home:keys', (e) => { if (!from(e, 'home')) return null; const v = readVault().v; const o = {}; for (const n of KEY_NAMES) o[n] = v[n] ? '••••' + String(v[n]).slice(-4) : ''; return o; });
+ipcMain.handle('home:key-set', (e, name, value) => {
+  if (!from(e, 'home') || !KEY_NAMES.includes(name)) return false;
+  value = String(value || '').trim(); if (value.length > 400 || /\s/.test(value)) return false;
+  const o = readVault(); if (value) o.v[name] = value; else delete o.v[name]; o.seen[name] = true; writeVault(o);
+  for (const a of ['news', 'post']) if (loaded[a] && alive(views[a])) views[a].webContents.send('keys:changed', name, value);
+  return true;
+});
+ipcMain.handle('home:exp', (e, o) => { if (!from(e, 'home')) return null; if (o && typeof o === 'object') { expCfg = cleanExp(Object.assign({}, expCfg, o)); saveSettings(); } return Object.assign({}, expCfg, { shown: expCfg.dir || defaultOutDir(), version: app.getVersion() }); });
+ipcMain.handle('home:pick-dir', async (e) => {
+  if (!from(e, 'home')) return null;
+  if (SELFTEST && process.env.TF_TEST_PROFILE) { const d = path.join(process.env.TF_TEST_PROFILE, 'chosen-folder'); fs.mkdirSync(d, { recursive: true }); return d; }
+  const r = await dialog.showOpenDialog(win, { title: 'ভিডিও কোথায় সেভ হবে', defaultPath: expCfg.dir || defaultOutDir(), properties: ['openDirectory', 'createDirectory'] });
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
 });
 
 /* ---------- fast render engine (FFmpeg) ---------- */

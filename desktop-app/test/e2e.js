@@ -101,7 +101,7 @@ module.exports = async (T) => {
     /* 1. home */
     await until(() => ev('home', "document.querySelectorAll('.c').length===6"));
     await shot('home', '01-home.png');
-    check('home shows 7 create buttons', await ev('home', "document.querySelectorAll('.c').length") === 7);
+    check('home shows the 4 news sources, the picked-news panel and 2 video buttons', await ev('home', "['[data-k=live]','[data-k=paper]','#lnk','#ownT','#bl','[data-k=video]','[data-k=short]','#setB'].every(q=>!!document.querySelector(q))"));
     check('app opens on the home screen', T.activeTab === 'home');
 
     /* 2. new news video from home → clean editor + start screen */
@@ -331,6 +331,25 @@ module.exports = async (T) => {
     check('clicking outside closes the start screen', !(await newsState()).start);
     const before = T.listProjects().length; await T.autosaveNews();
     check('an empty project is not added to the list', T.listProjects().length === before);
+
+    /* 12b. home: link paste + own writing land in the right-hand panel; settings keep API keys; শর্টস ভিডিও uses the picked news */
+    T.showTab('home'); await sleep(500);
+    await ev('home', `(()=>{document.getElementById('lnk').value='${base}/news/${STORIES[2][0]}/2-story';document.getElementById('lnkAdd').click();return 1})()`);
+    check('pasted link is added to the picked-news panel', await until(() => ev('home', "document.querySelectorAll('#bl .bi').length===1"), 20000), await ev('home', "document.getElementById('bl').innerText.slice(0,200)"));
+    await ev('home', `(()=>{document.getElementById('ownT').value='আমাদের এলাকায় নতুন সেতু চালু হয়েছে। হাজারো মানুষ উপকৃত হবেন বলে জানিয়েছেন স্থানীয়রা।';document.getElementById('ownAdd').click();return 1})()`);
+    check('own writing is added to the panel', await until(() => ev('home', "document.querySelectorAll('#bl .bi').length===2&&/নিজের লেখা/.test(document.getElementById('bl').innerText)"), 5000));
+    await shot('home', '15-home-sources-panel.png');
+    await ev('home', "(()=>{document.getElementById('setB').click();return 1})()"); await sleep(400);
+    await ev('home', "(()=>{document.getElementById('k_gemini').value='AIzaTESTKEY123456';document.querySelector('#setOv [data-key=gemini]').click();return 1})()");
+    check('settings on home save the API key (shown masked)', await until(() => ev('home', "/3456/.test(document.getElementById('k_gemini').placeholder)"), 5000));
+    await shot('home', '16-home-settings.png');
+    await ev('home', "(()=>{document.getElementById('setX').click();return 1})()");
+    await ev('home', "document.querySelector('[data-k=short]').click()");
+    await until(() => !T.switching && T.activeTab === 'news', 30000); await waitNewsIdle(); await sleep(1500);
+    const sp = await until(async () => { const x = await newsState(); return /সেতু/.test(x.raw) && x.raw.includes(STORIES[2][1]) ? x : null; }, 30000) || await newsState();
+    check('শর্টস ভিডিও with picked news: 9:16 project holding both news', /সেতু/.test(sp.raw) && sp.raw.includes(STORIES[2][1]) && (await ev('news', 'settings.aspect')) === '9:16', { raw: String(sp.raw).slice(0, 200) });
+    check('API key from home reached the editor', (await ev('news', "localStorage.getItem('tfx_gkey')||''")) === 'AIzaTESTKEY123456');
+    check('picked-news panel is empty after making the video', T.basket.length === 0, T.basket.length);
 
     /* 13. fast export (FFmpeg) of a short video in this project */
     if (!process.env.TF_SKIP_EXPORT) {

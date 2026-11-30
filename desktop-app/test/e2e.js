@@ -364,6 +364,12 @@ module.exports = async (T) => {
     await ev('home', "(()=>{document.getElementById('k_gemini').value='AIzaTESTKEY123456';document.querySelector('#setOv [data-key=gemini]').click();return 1})()");
     check('settings on home save the API key (shown masked)', await until(() => ev('home', "/3456/.test(document.getElementById('k_gemini').placeholder)"), 5000));
     await shot('home', '16-home-settings.png');
+    const oldBrand = await ev('news', 'settings.brand||""');
+    await until(() => ev('home', "document.getElementById('b_logo').textContent.length>0"), 20000);
+    await ev('home', "(()=>{document.getElementById('b_news').value='টেস্ট চ্যানেল';document.getElementById('b_newsS').click();document.getElementById('b_post').value='টেস্ট পেজ';document.getElementById('b_postS').click();return 1})()");
+    check('channel name for the video part is set from home', await until(async () => (await ev('news', 'settings.brand')) === 'টেস্ট চ্যানেল', 15000));
+    check('page name for the post / reel part is set from home', await until(async () => (await ev('post', "localStorage.getItem('tfcr_fbPageName')")) === '"টেস্ট পেজ"', 15000));
+    await ev('news', `(()=>{settings.brand=${JSON.stringify(oldBrand)};try{save()}catch(e){}return 1})()`);
     await ev('home', "(()=>{document.getElementById('setX').click();return 1})()");
     await ev('home', "document.querySelector('[data-k=short]').click()");
     await until(() => !T.switching && T.activeTab === 'news', 30000); await waitNewsIdle(); await sleep(1500);

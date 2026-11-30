@@ -117,6 +117,11 @@ button.s4{cursor:pointer;transition:transform .18s,box-shadow .18s,border-color 
  <div class="kr"><span>Gemini</span><input id="k_gemini" placeholder="নতুন কী" spellcheck="false"><button class="sm" data-key="gemini" type="button">সেভ</button></div>
  <div class="kr"><span>Claude</span><input id="k_claude" placeholder="নতুন কী" spellcheck="false"><button class="sm" data-key="claude" type="button">সেভ</button></div>
  <div class="kr"><span>Cartesia (ভয়েস)</span><input id="k_cartesia" placeholder="নতুন কী" spellcheck="false"><button class="sm" data-key="cartesia" type="button">সেভ</button></div>
+ <h4>নাম ও লোগো (প্রতিটি অংশের আলাদা)</h4>
+ <div class="kr"><span>ভিডিওর চ্যানেল</span><input id="b_news" placeholder="চ্যানেলের নাম"><button class="sm" id="b_newsS" type="button">সেভ</button></div>
+ <div class="kr"><span>ভিডিওর লোগো</span><span id="b_logo" style="font-size:12.5px"></span><button class="sm" id="b_logoB" type="button">লোগো দিন</button></div>
+ <div class="kr"><span>পোস্ট ও রিলের পেজ</span><input id="b_post" placeholder="পেজের নাম"><button class="sm" id="b_postS" type="button">সেভ</button></div>
+ <input type="file" id="b_logoF" accept="image/png,image/jpeg,image/webp" hidden>
  <h4>এক্সপোর্ট (ভিডিও ডাউনলোড)</h4>
  <div class="kr"><span>মাপ</span><select id="e_res"><option value="720">৭২০p</option><option value="1080">১০৮০p</option></select><span></span></div>
  <div class="kr"><span>FPS</span><select id="e_fps"><option>24</option><option>25</option><option>30</option><option>60</option></select><span></span></div>
@@ -173,7 +178,12 @@ $('#ownF').onchange=()=>{const f=$('#ownF').files[0];if(!f)return;const im=new I
 $('#ownAdd').onclick=async()=>{const r=await home.addOwn({text:$('#ownT').value,img:ownImg});toast(r&&r.msg||'যোগ করা যায়নি');if(r&&r.ok){$('#ownT').value='';ownImg='';$('#ownPicN').textContent=''}};
 async function openSet(){const k=await home.keys();['gemini','claude','cartesia'].forEach(n=>{const i=$('#k_'+n);i.value='';i.placeholder=k&&k[n]?'সেভ করা আছে '+k[n]+' — বদলাতে নতুন কী দিন':'কী দিন'});
   const x=await home.exp();$('#e_res').value=String(x.res);$('#e_fps').value=String(x.fps);$('#e_dir').textContent=x.shown;$('#s_ver').textContent='ভার্সন '+bn(x.version||'')+' — নতুন ভার্সন এলে উপরের বারে আপডেটের বোতাম আসবে';$('#setOv').classList.add('on')}
-$('#setB').onclick=openSet;$('#setX').onclick=()=>$('#setOv').classList.remove('on');$('#setOv').onclick=e=>{if(e.target.id==='setOv')$('#setOv').classList.remove('on')};
+async function loadBrand(){const b=await home.brand();if(!b)return;$('#b_news').value=b.news||'';$('#b_post').value=b.post||'';$('#b_logo').textContent=b.hasLogo?'লোগো দেওয়া আছে ✓':'লোগো নেই';}
+$('#b_newsS').onclick=async()=>{await home.brand({news:$('#b_news').value});toast('নাম সেভ হয়েছে ✓');loadBrand()};
+$('#b_postS').onclick=async()=>{await home.brand({post:$('#b_post').value});toast('নাম সেভ হয়েছে ✓');loadBrand()};
+$('#b_logoB').onclick=()=>$('#b_logoF').click();
+$('#b_logoF').onchange=()=>{const f=$('#b_logoF').files[0];if(!f)return;const r=new FileReader();r.onload=async()=>{await home.brand({logo:String(r.result)});toast('লোগো সেভ হয়েছে ✓');loadBrand()};r.readAsDataURL(f)};
+$('#setB').onclick=()=>{openSet();loadBrand()};$('#setX').onclick=()=>$('#setOv').classList.remove('on');$('#setOv').onclick=e=>{if(e.target.id==='setOv')$('#setOv').classList.remove('on')};
 document.querySelectorAll('#setOv [data-key]').forEach(b=>b.onclick=async()=>{const n=b.dataset.key,v=$('#k_'+n).value.trim();if(!v)return;const ok=await home.setKey(n,v);toast(ok?'কী সেভ হয়েছে ✓':'কী ঠিক নয়');openSet()});
 $('#e_res').onchange=()=>home.exp({res:+$('#e_res').value});$('#e_fps').onchange=()=>home.exp({fps:+$('#e_fps').value});
 $('#e_pick').onclick=async()=>{const d=await home.pickDir();if(d){const x=await home.exp({dir:d});$('#e_dir').textContent=x.shown}};

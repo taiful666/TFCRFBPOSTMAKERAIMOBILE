@@ -916,6 +916,24 @@ ipcMain.handle('home:key-set', (e, name, value) => {
   for (const a of ['news', 'post']) if (loaded[a] && alive(views[a])) views[a].webContents.send('keys:changed', name, value);
   return true;
 });
+// names and logos of each part, set from the home screen (written straight into that part's own storage)
+async function appReady(n) { if (!loaded[n]) loadApp(n); const wc = views[n].webContents; if (wc.isLoading()) await waitLoaded(wc); for (let i = 0; i < 60; i++) { try { if (await wc.executeJavaScript('document.readyState==="complete"&&!!window.__tfDesk')) break; } catch (e) {} await new Promise((r) => setTimeout(r, 150)); } return wc; }
+ipcMain.handle('home:brand', async (e, o) => {
+  if (!from(e, 'home')) return null;
+  try {
+    const nw = await appReady('news'), pw = await appReady('post');
+    if (o && typeof o === 'object') {
+      if (typeof o.news === 'string') await nw.executeJavaScript(`(()=>{settings.brand=${JSON.stringify(o.news.trim().slice(0, 60))};try{save()}catch(e){}try{const b=document.getElementById('brand');if(b)b.value=settings.brand}catch(e){}dirty=true;return 1})()`, true);
+      if (typeof o.post === 'string') await pw.executeJavaScript(`(()=>{try{localStorage.setItem('tfcr_fbPageName',JSON.stringify(${JSON.stringify(o.post.trim().slice(0, 60))}))}catch(e){}return 1})()`, true);
+      if (typeof o.logo === 'string' && /^data:image\/(png|jpeg|webp);base64,/.test(o.logo) && o.logo.length < 8 * 1024 * 1024)
+        await nw.executeJavaScript(`(async()=>{const b=await (await fetch(${JSON.stringify(o.logo)})).blob();await IDB.set('logo',b);logoImg=await blobImg(b);dirty=true;return 1})()`, true);
+    }
+    const news = await nw.executeJavaScript('settings.brand||""', true);
+    const post = await pw.executeJavaScript("(()=>{try{return JSON.parse(localStorage.getItem('tfcr_fbPageName')||'\"\"')}catch(e){return ''}})()", true);
+    const hasLogo = await nw.executeJavaScript('!!logoImg', true);
+    return { news, post, hasLogo };
+  } catch (err) { return null; }
+});
 ipcMain.handle('home:exp', (e, o) => { if (!from(e, 'home')) return null; if (o && typeof o === 'object') { expCfg = cleanExp(Object.assign({}, expCfg, o)); saveSettings(); } return Object.assign({}, expCfg, { shown: expCfg.dir || defaultOutDir(), version: app.getVersion() }); });
 ipcMain.handle('home:pick-dir', async (e) => {
   if (!from(e, 'home')) return null;

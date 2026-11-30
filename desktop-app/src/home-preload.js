@@ -17,5 +17,6 @@ contextBridge.exposeInMainWorld('home', {
   keys: () => ipcRenderer.invoke('home:keys'),
   setKey: (n, v) => ipcRenderer.invoke('home:key-set', String(n), String(v)),
   exp: (o) => ipcRenderer.invoke('home:exp', o || null),
-  pickDir: () => ipcRenderer.invoke('home:pick-dir')
+  pickDir: () => ipcRenderer.invoke('home:pick-dir'),
+  brand: (o) => ipcRenderer.invoke('home:brand', o || null)
 });

@@ -360,6 +360,8 @@ module.exports = async (T) => {
       check('export progress card closes when done', await until(() => ev('news', "document.getElementById('exOv').classList.contains('hidden')"), 10000));
       check('"export complete" card with open-folder button', await until(() => ev('news', "!!document.querySelector('#tfDone [data-a=show]')"), 10000));
       await shot('news', '12-export-done.png');
+      await ev('news', "(()=>{document.querySelector('#tfDone [data-a=cap]').click();return 1})()");
+      check('after export the caption (Facebook / YouTube) opens with one click', await until(() => ev('news', "(()=>{const c=document.getElementById('tfCap');if(!c)return false;const r=c.getBoundingClientRect();return r.height>0&&r.top<innerHeight&&!!document.getElementById('capTabYt')})()"), 5000));
       const again = await ev('news', "(async()=>{const e=await window.tfShell.exp.get();return e.fps+'|'+e.res+'|'+(e.dir||'')})()");
       check('export choices are remembered', /^25\|720\|.*chosen-folder/.test(again), again);
     }

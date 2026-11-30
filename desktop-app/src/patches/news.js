@@ -217,9 +217,9 @@
       const old = document.getElementById('tfDone'); if (old) old.remove();
       const d = document.createElement('div'); d.id = 'tfDone';
       const nm = String(videoPath || '').split(/[\\/]/).pop();
-      d.innerHTML = '<b>✓ এক্সপোর্ট সম্পন্ন</b><div class="f"></div><div class="f2"></div><div class="ft"><button type="button" data-a="show">ফোল্ডারে দেখুন</button><button type="button" data-a="x">বন্ধ</button></div>';
+      d.innerHTML = '<b>✓ এক্সপোর্ট সম্পন্ন</b><div class="f"></div><div class="f2"></div><div class="ft"><button type="button" data-a="cap">ক্যাপশন (ফেসবুক / ইউটিউব)</button><button type="button" data-a="show">ফোল্ডারে দেখুন</button><button type="button" data-a="x">বন্ধ</button></div>';
       d.querySelector('.f').textContent = nm; d.querySelector('.f2').textContent = thumbPath ? 'থাম্বনেইলের ছবিও সেভ হয়েছে' : '';
-      d.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (!b) return; if (b.dataset.a === 'show') { try { window.tfShell.exp.show(videoPath); } catch (x) {} } else d.remove(); });
+      d.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (!b) return; if (b.dataset.a === 'show') { try { window.tfShell.exp.show(videoPath); } catch (x) {} } else if (b.dataset.a === 'cap') { try { window.tfShowPane && window.tfShowPane('thumb'); const c = document.getElementById('tfCap'); const sx = c && c.closest('.sx'); if (sx) sx.classList.remove('closed'); if (c) { c.scrollIntoView({ block: 'center', behavior: 'smooth' }); c.classList.remove('tfPulse'); void c.offsetWidth; c.classList.add('tfPulse'); } } catch (x) {} } else d.remove(); });
       document.body.appendChild(d);
     }
     { const st = document.createElement('style');
@@ -232,7 +232,7 @@
         // export progress: a small card, the rest of the app stays usable (copy captions, look at the thumbnail…)
         + 'html body #exOv.ov{inset:auto 18px 18px auto;width:380px;height:auto;padding:16px 18px;border-radius:16px;background:#14161C!important;border:1px solid #2A2F3A;box-shadow:0 18px 40px rgba(0,0,0,.55);align-items:stretch;gap:8px;-webkit-backdrop-filter:none;backdrop-filter:none}'
         + 'html body #exOv.ov>div:first-child{font-size:16px!important}html body #exOv.ov p{display:none}html body #exOv #exTxt{font-size:14px!important}html body #exOv .bar{margin:4px 0}html body #exOv button{height:34px!important}html body #exOv .bar{width:100%!important;max-width:100%!important}html body #exOv #exLive{width:100%!important;height:auto!important;max-height:190px;object-fit:contain;border-radius:10px;background:#0B0E1A}html body #exOv>div:last-child{justify-content:flex-end!important}'
-        + '#tfDone{position:fixed;right:18px;bottom:18px;z-index:60;width:380px;background:#14161C;border:1px solid #16A34A;border-radius:16px;padding:14px 16px;color:#E9ECF2;box-shadow:0 18px 40px rgba(0,0,0,.55)}#tfDone b{color:#4ADE80;font-size:15.5px}#tfDone .f{font-size:13px;margin-top:6px;word-break:break-all}#tfDone .f2{font-size:12.5px;color:#9AA3B5;margin-top:2px}'
+        + '#tfDone{position:fixed;right:18px;bottom:18px;z-index:60;width:440px;background:#14161C;border:1px solid #16A34A;border-radius:16px;padding:14px 16px;color:#E9ECF2;box-shadow:0 18px 40px rgba(0,0,0,.55)}#tfDone b{color:#4ADE80;font-size:15.5px}#tfDone .f{font-size:13px;margin-top:6px;word-break:break-all}#tfDone .f2{font-size:12.5px;color:#9AA3B5;margin-top:2px}'
         + '#tfDone .ft{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}#tfDone button{height:34px;padding:0 14px;border-radius:9px;border:1px solid #323845;background:#101217;color:#E9ECF2;font:inherit;font-weight:700;cursor:pointer}';
       document.head.appendChild(st); }
     exportVideo = async function () {

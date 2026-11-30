@@ -370,7 +370,15 @@
   // 8) Clean look inside the combined app: the shell already shows the brand, so the editor's own logo/name row is hidden.
   try {
     const st = document.createElement('style');
-    st.textContent = '#tfTop .brand{display:none!important}';
+    st.textContent = '#tfTop .brand{display:none!important}'
+      // news are picked on the home screen now: the in-editor "পত্রিকা থেকে খবর আনুন" button is not needed here
+      + '#tfPanel button.tfNoPaper{display:none!important}'
+      // smaller, simpler buttons in the left panel
+      + 'html body.pro #tfWR .wrbtn{min-height:34px!important;height:34px;font-size:13.5px!important;border-radius:8px!important;width:auto!important;padding:0 14px!important}'
+      + 'html body.pro #tfPanel button.pri.wide{min-height:36px!important;height:36px!important;font-size:14px!important}'
+      + 'html body.pro .pfoot button{min-height:36px!important;height:36px!important;font-size:13.5px!important}';
+    const markPaper = () => { document.querySelectorAll('#tfPanel button').forEach((b) => { if (/পত্রিকা থেকে খবর আনুন/.test(b.textContent)) b.classList.add('tfNoPaper'); }); };
+    markPaper(); setTimeout(markPaper, 1500);
     document.head.appendChild(st);
   } catch (e) {}
 })();

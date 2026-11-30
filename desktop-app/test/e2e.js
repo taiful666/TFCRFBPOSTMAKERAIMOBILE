@@ -214,6 +214,14 @@ module.exports = async (T) => {
     check('user can make another story the big one (photo follows)', pc.m === 4 && pc.ok && pc.head === 'চিকিৎসক আটক', pc);
     await ev('news', `(()=>{window.tfThSet("mainIdx",0);return 1})()`);
     await shot('news', '09b-json-answer.png');
+    // the paused preview at 0:00 shows the THUMBNAIL (first frame), then it blurs / zooms away into the intro
+    await ev('news', "(()=>{pause();T=0;dirty=true;return 1})()"); await sleep(600);
+    const pv = await ev('news', `(()=>{const w=cv.width,h=cv.height,o=document.createElement('canvas');o.width=w;o.height=h;window.tfThDraw(o.getContext('2d'),w,h);
+      const a=mctx.getImageData(0,0,w,h).data,b=o.getContext('2d').getImageData(0,0,w,h).data;let d=0,n=0;for(let i=0;i<a.length;i+=4*997){d+=Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2]);n++;}return JSON.stringify({diff:d/n,ds:window.tfThumbAtStart()})})()`).then(JSON.parse);
+    check('paused preview at 0:00 shows the thumbnail', pv.ds && pv.diff < 25, pv);
+    await shot('news', '09i-preview-at-0.png');
+    for (const [dt, nm] of [[0.12, '09j-thumb-break-a.jpg'], [0.4, '09k-thumb-break-b.jpg'], [0.75, '09l-thumb-break-c.jpg']]) { const url = await ev('news', `(()=>{const s0=(settings.th&&+settings.th.ds)||0;renderAt(s0+${dt});return cv.toDataURL('image/jpeg',.8)})()`); fs.writeFileSync(path.join(process.env.TF_OUT, nm), Buffer.from(url.split(',')[1], 'base64')); }
+    for (const [t, nm] of [[13.3, '09f-paper-sub-a.png'], [13.9, '09g-paper-sub-b.png'], [24.5, '09h-paper-sub-c.png']]) { const url = await ev('news', `(()=>{renderAt(${t});return cv.toDataURL('image/jpeg',.8)})()`); fs.writeFileSync(path.join(process.env.TF_OUT, nm.replace('.png', '.jpg')), Buffer.from(url.split(',')[1], 'base64')); }
     { const url = await ev('news', `(()=>{renderAt(9.6);return cv.toDataURL('image/png')})()`); fs.writeFileSync(path.join(process.env.TF_OUT, '09e-frame-watermark-cta.png'), Buffer.from(url.split(',')[1], 'base64'));
       check('watermark + like/comment/share animation are drawn', await ev('news', "typeof window.tfOverlayTest==='object'&&settings.wm!==false&&settings.cta!==false")); }
     // the thumbnail itself, drawn on a clean 9:16 and 16:9 canvas after a scene left the canvas centred (the old left-shift bug)

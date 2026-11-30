@@ -228,6 +228,8 @@ module.exports = async (T) => {
     let cards = await homeCards();
     check('home lists both projects', cards.length === 2 && cards.some((c) => c.id === p1) && cards.some((c) => c.id === p2), cards);
     check('project names come from the news', cards.find((c) => c.id === p1).name === 'মেট্রোরেলের নতুন স্টেশন', cards);
+    check('project cards show a thumbnail picture', await ev('home', "[...document.querySelectorAll('.p .th')].every(t=>/url\\(/.test(t.style.backgroundImage))"));
+    await shot('home', '14-home-projects.png');
     await ev('home', `document.querySelector('.p[data-id="${p1}"]').click()`);
     await sleep(500); await waitNewsIdle();
     s = await newsState();

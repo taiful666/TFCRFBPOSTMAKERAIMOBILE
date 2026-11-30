@@ -666,7 +666,7 @@ function pushHome() { if (alive(views.home)) views.home.webContents.send('home:s
    (photos, thumbnail background, voice) are only copied when they have changed (cheap signature first). */
 const SNAP_JS = `(async()=>{if(window.__tfSwitching)return null;try{save()}catch(e){}
   const v=id=>((document.getElementById(id)||{}).value||'');let th='';
-  try{if(typeof scenes!=='undefined'&&scenes.length){const c=document.createElement('canvas');const w=360;c.width=w;c.height=Math.max(1,Math.round(w*cv.height/cv.width));c.getContext('2d').drawImage(cv,0,0,c.width,c.height);th=c.toDataURL('image/jpeg',.72)}}catch(e){}
+  try{if(typeof scenes!=='undefined'&&scenes.length){let src=cv;if(typeof window.tfThDraw==='function'){const f=document.createElement('canvas');f.width=cv.width;f.height=cv.height;window.tfThDraw(f.getContext('2d'),f.width,f.height);src=f;}const c=document.createElement('canvas');const w=360;c.width=w;c.height=Math.max(1,Math.round(w*cv.height/cv.width));c.getContext('2d').drawImage(src,0,0,c.width,c.height);th=c.toDataURL('image/jpeg',.78)}}catch(e){}
   const G=(typeof GALLERY!=='undefined'?GALLERY:[]);let bg=null;try{bg=await IDB.get('thBg')}catch(e){}
   const galSig=G.map(x=>[x.name,x.kind,x.blob&&x.blob.size,x.group||''].join(':')).join('|')+'#'+(bg&&bg.size||0);
   const voiceSig=(typeof hasAudio!=='undefined'&&hasAudio&&audioEl.src)?audioEl.src:'';

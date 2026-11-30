@@ -248,7 +248,7 @@
       if (!scenes.length || !R || !X() || GALLERY.some((g) => g.kind === 'video')) return _exp.apply(this, arguments);
       let ok = false; try { ok = await R.available(); } catch (e) {}
       if (!ok) return _exp.apply(this, arguments);
-      try { await fastExport(pick); }
+      try { try { await fastExport(pick); } catch (e1) { if (e1 && (e1.cancelled || e1.engine)) throw e1; console.warn('export failed once, trying again with the safe encoder', e1); await fastExport(pick); } }
       catch (e) {
         if (e && e.cancelled) return;
         console.error('fast export', e);

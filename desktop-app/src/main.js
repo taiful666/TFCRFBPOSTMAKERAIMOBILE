@@ -957,6 +957,30 @@ function getFfmpeg() {
   return ffmpegBin;
 }
 let job = null;
+// faster export: use the graphics card's video encoder when this computer has one that really works (tested once with a tiny clip),
+// otherwise the normal x264 encoder. NVIDIA (nvenc), Intel (qsv), AMD (amf).
+let hwEnc = null;
+function probeHw() {
+  if (hwEnc) return hwEnc;
+  hwEnc = (async () => {
+    const bin = getFfmpeg(); if (!bin || process.env.TF_NO_HW === '1') return '';
+    const { spawnSync } = require('node:child_process');
+    for (const enc of ['h264_nvenc', 'h264_qsv', 'h264_amf']) {
+      try {
+        const r = spawnSync(bin, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=640x360:d=0.2', '-pix_fmt', 'yuv420p', '-c:v', enc, '-f', 'null', '-'], { timeout: 8000, windowsHide: true });
+        if (r.status === 0) return enc;
+      } catch (e) {}
+    }
+    return '';
+  })();
+  return hwEnc;
+}
+function vArgs(enc, fps) {
+  if (enc === 'h264_nvenc') return ['-c:v', 'h264_nvenc', '-preset', 'p5', '-rc', 'vbr', '-cq', '21', '-b:v', '0', '-r', String(fps), '-g', String(fps * 2)];
+  if (enc === 'h264_qsv') return ['-c:v', 'h264_qsv', '-preset', 'faster', '-global_quality', '22', '-r', String(fps), '-g', String(fps * 2)];
+  if (enc === 'h264_amf') return ['-c:v', 'h264_amf', '-quality', 'speed', '-rc', 'cqp', '-qp_i', '20', '-qp_p', '22', '-r', String(fps), '-g', String(fps * 2)];
+  return ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-r', String(fps), '-g', String(fps * 2)];
+}
 function cleanJob() { if (!job) return; const d = job.dir; job = null; try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) {} }
 const fromApp = (e) => from(e, 'news') || from(e, 'post');
 ipcMain.handle('render:available', (e) => (fromApp(e) ? !!getFfmpeg() : false));
@@ -974,11 +998,12 @@ ipcMain.handle('render:start', async (e, o) => {
     if (wav) fs.writeFileSync(wavPath, wav);
     const args = ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', 'pipe:0'];
     if (wav) args.push('-i', wavPath);
-    args.push('-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '19', '-r', String(fps), '-g', String(fps * 2));
+    const enc = await probeHw();
+    args.push('-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p', ...vArgs(enc, fps));
     if (wav) args.push('-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-shortest'); else args.push('-an');
     args.push('-movflags', '+faststart', out);
     const proc = spawn(bin, args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
-    const j = { proc, dir, out, err: '', name: String(o.name || 'video').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').slice(0, 100) || 'video' };
+    const j = { proc, dir, out, err: '', enc: enc || 'libx264', name: String(o.name || 'video').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').slice(0, 100) || 'video' };
     j.done = new Promise((res) => { proc.on('close', (code) => res(code)); proc.on('error', () => res(-1)); });
     proc.stderr.on('data', (d) => { j.err = (j.err + d).slice(-1500); });
     proc.stdin.on('error', () => {});
@@ -999,7 +1024,7 @@ ipcMain.handle('render:finish', async (e, opts) => {
   const j = job;
   try { j.proc.stdin.end(); } catch (err) {}
   const code = await j.done;
-  if (code !== 0 || !fs.existsSync(j.out)) { const m = j.err; cleanJob(); return { ok: false, msg: 'ভিডিও বানানো যায়নি' + (m ? ' (' + m.split('\n').pop().slice(0, 120) + ')' : '') }; }
+  if (code !== 0 || !fs.existsSync(j.out)) { const m = j.err; if (j.enc !== 'libx264') hwEnc = Promise.resolve(''); cleanJob(); return { ok: false, msg: 'ভিডিও বানানো যায়নি' + (m ? ' (' + m.split('\n').pop().slice(0, 120) + ')' : '') }; }
   if (opts && opts.bytes === true) {                       // the app wants the finished file itself (reel preview / share)
     try { const data = fs.readFileSync(j.out); cleanJob(); return { ok: true, bytes: data }; } catch (err) { cleanJob(); return { ok: false, msg: 'ফাইল পড়া যায়নি' }; }
   }

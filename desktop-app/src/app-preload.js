@@ -50,7 +50,14 @@ contextBridge.exposeInMainWorld('tfShell', {
     start: (o) => ipcRenderer.invoke('render:start', o),
     frame: (b) => ipcRenderer.invoke('render:frame', b),
     finish: (o) => ipcRenderer.invoke('render:finish', o),
-    cancel: () => ipcRenderer.invoke('render:cancel')
+    cancel: () => ipcRenderer.invoke('render:cancel'),
+    thumb: (videoPath, buf) => ipcRenderer.invoke('render:thumb', String(videoPath || ''), buf)
+  },
+  exp: {
+    get: () => ipcRenderer.invoke('exp:get'),
+    set: (o) => ipcRenderer.invoke('exp:set', o),
+    pickDir: () => ipcRenderer.invoke('exp:pick-dir'),
+    show: (p) => ipcRenderer.invoke('exp:show', String(p || ''))
   }
 });
 webFrame.executeJavaScript('(' + function () {

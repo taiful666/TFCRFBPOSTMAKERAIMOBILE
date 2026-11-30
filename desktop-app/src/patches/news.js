@@ -127,8 +127,9 @@
       const out = await oc.startRendering();
       return await toWav(out).arrayBuffer();
     }
-    async function fastExport() {
-      const fps = 30, N = Math.max(1, Math.ceil(total * fps));
+    const mmss = (x) => { x = Math.max(0, Math.round(x)); return toBn(Math.floor(x / 60)) + ':' + toBn(String(x % 60).padStart(2, '0')); };
+    async function fastExport(opt) {
+      const fps = [24, 25, 30, 60].includes(+(opt && opt.fps)) ? +opt.fps : 30, N = Math.max(1, Math.ceil(total * fps));
       try { await document.fonts.ready; } catch (e) {}
       pause();
       const ov = document.getElementById('exOv'), bar = document.getElementById('exBar'), txt = document.getElementById('exTxt');
@@ -156,7 +157,7 @@
           if (f % 6 === 0) {
             const done = f / N, el = (performance.now() - t0) / 1000, rate = f / Math.max(.1, el);
             bar.style.width = (done * 100).toFixed(1) + '%';
-            txt.textContent = 'ভিডিও তৈরি হচ্ছে… ' + toBn(Math.round(done * 100)) + '%' + (f > 30 ? ' · বাকি ' + toBn(Math.ceil((N - f) / rate)) + ' সেকেন্ড' : '');
+            txt.textContent = toBn(Math.round(done * 100)) + '% · ' + mmss(f / fps) + ' / ' + mmss(total) + (f > 30 ? ' · বাকি ' + mmss((N - f) / rate) : '');
             await new Promise((r) => setTimeout(r, 0));
           }
         }
@@ -164,6 +165,14 @@
         txt.textContent = 'ফাইল তৈরি শেষ হচ্ছে…'; bar.style.width = '100%';
         const fin = await R.finish(); started = false;
         if (!fin || !fin.ok) throw new Error((fin && fin.msg) || 'finish');
+        let thumbPath = null;
+        try {   // the thumbnail picture goes into the same folder, next to the video
+          if (typeof window.tfThDraw === 'function' && R.thumb && fin.path) {
+            const tc = document.createElement('canvas'); tc.width = cv.width; tc.height = cv.height; window.tfThDraw(tc.getContext('2d'), tc.width, tc.height);
+            const pb = await new Promise((r) => tc.toBlob(r, 'image/png')); if (pb) thumbPath = await R.thumb(fin.path, await pb.arrayBuffer());
+          }
+        } catch (e) { console.warn('thumbnail save', e); }
+        showDone(fin.path, thumbPath);
         return true;
       } catch (e) {
         if (started) { try { await R.cancel(); } catch (x) {} }
@@ -172,17 +181,74 @@
         exporting = null; T = _T; dirty = true; ov.classList.add('hidden');
       }
     }
+    // Export settings: size, frames per second and folder. Shown every time, filled with the last choice (remembered).
+    function askExport() {
+      return new Promise(async (res) => {
+        const E = window.tfShell && window.tfShell.exp; let cur = { res: settings.res == 720 ? 720 : 1080, fps: 30, shown: '' };
+        try { if (E) cur = Object.assign(cur, await E.get()); } catch (e) {}
+        const ov = document.createElement('div'); ov.id = 'tfExp';
+        const opt = (name, vals, v, lab) => '<div class="g"><b>' + name + '</b><div class="seg">' + vals.map((x) => '<button type="button" data-k="' + lab + '" data-v="' + x[0] + '"' + (String(x[0]) === String(v) ? ' class="on"' : '') + '>' + x[1] + '</button>').join('') + '</div></div>';
+        ov.innerHTML = '<div class="bx" role="dialog" aria-label="এক্সপোর্ট সেটিংস"><h3>এক্সপোর্ট সেটিংস</h3>'
+          + opt('মাপ (পিক্সেল)', [[720, '৭২০p'], [1080, '১০৮০p (ফুল HD)']], cur.res, 'res')
+          + opt('ফ্রেম রেট (FPS)', [[24, '২৪'], [25, '২৫'], [30, '৩০'], [60, '৬০']], cur.fps, 'fps')
+          + '<div class="g"><b>ফোল্ডার</b><div class="dir"><span id="tfExpDir"></span><button type="button" data-a="dir">বদলান</button></div></div>'
+          + '<p class="n">ভিডিও আর থাম্বনেইলের ছবি দুটোই এই ফোল্ডারে সেভ হবে। পরের বার এই পছন্দই থাকবে।</p>'
+          + '<div class="ft"><button type="button" data-a="no">বাতিল</button><button type="button" class="pri" data-a="go">এক্সপোর্ট শুরু করুন</button></div></div>';
+        const pick = { res: cur.res, fps: cur.fps, dir: cur.dir || '' };
+        const showDir = (d) => { ov.querySelector('#tfExpDir').textContent = d || cur.shown || ''; };
+        showDir(cur.dir || cur.shown);
+        const done = (v) => { ov.remove(); document.removeEventListener('keydown', k, true); res(v); };
+        const k = (e) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); done(null); } };
+        document.addEventListener('keydown', k, true);
+        ov.addEventListener('click', async (e) => {
+          if (e.target === ov) return done(null);
+          const sb = e.target.closest('[data-k]'); if (sb) { pick[sb.dataset.k] = +sb.dataset.v; ov.querySelectorAll('[data-k="' + sb.dataset.k + '"]').forEach((b) => b.classList.toggle('on', b === sb)); return; }
+          const b = e.target.closest('[data-a]'); if (!b) return;
+          if (b.dataset.a === 'dir') { try { const d = E && await E.pickDir(); if (d) { pick.dir = d; showDir(d); } } catch (x) {} return; }
+          if (b.dataset.a === 'no') return done(null);
+          try { if (E) await E.set(pick); } catch (x) {}
+          done(pick);
+        });
+        document.body.appendChild(ov);
+        setTimeout(() => { const g = ov.querySelector('[data-a=go]'); if (g) g.focus(); }, 40);
+      });
+    }
+    function showDone(videoPath, thumbPath) {
+      const old = document.getElementById('tfDone'); if (old) old.remove();
+      const d = document.createElement('div'); d.id = 'tfDone';
+      const nm = String(videoPath || '').split(/[\\/]/).pop();
+      d.innerHTML = '<b>✓ এক্সপোর্ট সম্পন্ন</b><div class="f"></div><div class="f2"></div><div class="ft"><button type="button" data-a="show">ফোল্ডারে দেখুন</button><button type="button" data-a="x">বন্ধ</button></div>';
+      d.querySelector('.f').textContent = nm; d.querySelector('.f2').textContent = thumbPath ? 'থাম্বনেইলের ছবিও সেভ হয়েছে' : '';
+      d.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (!b) return; if (b.dataset.a === 'show') { try { window.tfShell.exp.show(videoPath); } catch (x) {} } else d.remove(); });
+      document.body.appendChild(d);
+    }
+    { const st = document.createElement('style');
+      st.textContent = '#tfExp{position:fixed;inset:0;z-index:121;background:rgba(5,6,9,.78);display:flex;align-items:center;justify-content:center}'
+        + '#tfExp .bx{width:min(520px,94vw);background:#14161C;border:1px solid #2A2F3A;border-radius:18px;padding:22px;color:#E9ECF2}#tfExp h3{margin:0 0 14px;font-size:20px}'
+        + '#tfExp .g{margin-bottom:14px}#tfExp .g b{display:block;font-size:13.5px;color:#9AA3B5;margin-bottom:6px}#tfExp .seg{display:flex;gap:6px}'
+        + '#tfExp .seg button,#tfExp .dir button,#tfExp .ft button{height:38px;padding:0 14px;border-radius:10px;border:1px solid #323845;background:#101217;color:#E9ECF2;font:inherit;font-weight:700;cursor:pointer}'
+        + '#tfExp .seg button.on{background:#E5391B;border-color:#E5391B;color:#fff}#tfExp .dir{display:flex;gap:8px;align-items:center}#tfExp .dir span{flex:1;font-size:13px;word-break:break-all;color:#C9CED8}'
+        + '#tfExp .n{font-size:12.5px;color:#9AA3B5;margin:4px 0 0}#tfExp .ft{display:flex;gap:10px;justify-content:flex-end;margin-top:16px}#tfExp .ft .pri{background:#16A34A;border-color:#16A34A;color:#fff}'
+        // export progress: a small card, the rest of the app stays usable (copy captions, look at the thumbnail…)
+        + 'html body #exOv.ov{inset:auto 18px 18px auto;width:380px;height:auto;padding:16px 18px;border-radius:16px;background:#14161C!important;border:1px solid #2A2F3A;box-shadow:0 18px 40px rgba(0,0,0,.55);align-items:stretch;gap:8px;-webkit-backdrop-filter:none;backdrop-filter:none}'
+        + 'html body #exOv.ov>div:first-child{font-size:16px!important}html body #exOv.ov p{display:none}html body #exOv #exTxt{font-size:14px!important}html body #exOv .bar{margin:4px 0}html body #exOv button{height:34px!important}html body #exOv .bar{width:100%!important;max-width:100%!important}html body #exOv #exLive{width:100%!important;height:auto!important;max-height:190px;object-fit:contain;border-radius:10px;background:#0B0E1A}html body #exOv>div:last-child{justify-content:flex-end!important}'
+        + '#tfDone{position:fixed;right:18px;bottom:18px;z-index:60;width:380px;background:#14161C;border:1px solid #16A34A;border-radius:16px;padding:14px 16px;color:#E9ECF2;box-shadow:0 18px 40px rgba(0,0,0,.55)}#tfDone b{color:#4ADE80;font-size:15.5px}#tfDone .f{font-size:13px;margin-top:6px;word-break:break-all}#tfDone .f2{font-size:12.5px;color:#9AA3B5;margin-top:2px}'
+        + '#tfDone .ft{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}#tfDone button{height:34px;padding:0 14px;border-radius:9px;border:1px solid #323845;background:#101217;color:#E9ECF2;font:inherit;font-weight:700;cursor:pointer}';
+      document.head.appendChild(st); }
     exportVideo = async function () {
       // Review first (headline next to its photo). Nothing is exported unless the user confirms.
       if (scenes.length && !window.__tfRevOK && typeof window.tfReview === 'function') { let go = false; try { go = await window.tfReview(); } catch (e) { go = true; } if (!go) return; }
+      let pick = null;
+      if (scenes.length && window.tfShell && window.tfShell.exp) { pick = await askExport(); if (!pick) return; }
+      if (pick && pick.res && +settings.res !== +pick.res) { try { setRes(pick.res); } catch (e) {} try { save(); } catch (e) {} }
       window.__tfRevOK = true;
-      try { return await exportInner.apply(this, arguments); } finally { window.__tfRevOK = false; }
+      try { return await exportInner(pick); } finally { window.__tfRevOK = false; }
     };
-    const exportInner = async function () {
+    const exportInner = async function (pick) {
       if (!scenes.length || !R || !X() || GALLERY.some((g) => g.kind === 'video')) return _exp.apply(this, arguments);
       let ok = false; try { ok = await R.available(); } catch (e) {}
       if (!ok) return _exp.apply(this, arguments);
-      try { await fastExport(); }
+      try { await fastExport(pick); }
       catch (e) {
         if (e && e.cancelled) return;
         console.error('fast export', e);

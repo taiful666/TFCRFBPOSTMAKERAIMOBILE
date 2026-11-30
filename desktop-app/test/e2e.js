@@ -326,15 +326,33 @@ module.exports = async (T) => {
     /* 13. fast export (FFmpeg) of a short video in this project */
     if (!process.env.TF_SKIP_EXPORT) {
       await ev('news', `(()=>{const s=document.getElementById('script');s.value='# পরীক্ষার খবর\\nএটা একটা ছোট পরীক্ষা।\\nভিডিও ঠিকমতো তৈরি হচ্ছে কিনা দেখা হচ্ছে।';s.dispatchEvent(new Event('input'));build(false);settings.res=720;try{setRes(720)}catch(e){};return 1})()`);
-      const dl = path.join(app.getPath('downloads'), 'TF News Studio');
-      const had = fs.existsSync(dl) ? fs.readdirSync(dl).filter((f) => f.endsWith('.mp4')).length : 0;
+      const dl = path.join(process.env.TF_TEST_PROFILE, 'chosen-folder');   // the folder picked in the export settings (test stand-in for the folder dialog)
       ev('news', 'exportVideo()', 5000).catch(() => {});
       check('review screen shows before export', await until(() => ev('news', "!!document.querySelector('#tfRev .row')"), 15000));
       await ev('news', "(()=>{const b=document.querySelector('#tfRev [data-a=ok]');if(b)b.click();return 1})()");
-      const got = await until(() => fs.existsSync(dl) && fs.readdirSync(dl).filter((f) => f.endsWith('.mp4')).length > had, 420000, 1000);
+      check('export settings ask size, FPS and folder', await until(() => ev('news', "!!document.querySelector('#tfExp [data-k=res]')&&!!document.querySelector('#tfExp [data-k=fps]')&&!!document.querySelector('#tfExp [data-a=dir]')"), 10000));
+      await ev('news', "(()=>{document.querySelector('#tfExp [data-k=res][data-v=\"720\"]').click();document.querySelector('#tfExp [data-k=fps][data-v=\"25\"]').click();document.querySelector('#tfExp [data-a=dir]').click();return 1})()");
+      await until(() => ev('news', "/chosen-folder/.test(document.getElementById('tfExpDir').textContent)"), 5000);
+      await shot('news', '10-export-settings.png');
+      await ev('news', "(()=>{document.querySelector('#tfExp [data-a=go]').click();return 1})()");
+      const prog = await until(() => ev('news', "(()=>{const t=document.getElementById('exTxt').textContent;return /%\\s·\\s[০-৯]+:[০-৯]{2}\\s\\/\\s[০-৯]+:[০-৯]{2}/.test(t)?t:null})()"), 60000, 200);
+      check('progress shows percent and time done / total', !!prog, prog);
+      check('progress is a small card (app stays usable)', await ev('news', "document.getElementById('exOv').getBoundingClientRect().width<500"));
+      await sleep(2500); await shot('news', '11-export-progress.png');
+      const got = await until(() => fs.existsSync(dl) && fs.readdirSync(dl).some((f) => f.endsWith('.mp4')), 420000, 1000);
       const f = got && fs.readdirSync(dl).filter((x) => x.endsWith('.mp4')).map((x) => path.join(dl, x))[0];
-      check('video export makes an MP4', !!f && fs.statSync(f).size > 50000, f);
-      check('export overlay closes when done', await until(() => ev('news', "document.getElementById('exOv').classList.contains('hidden')"), 10000));
+      check('video export makes an MP4 in the chosen folder', !!f && fs.statSync(f).size > 50000, f);
+      check('thumbnail picture is saved next to the video', await until(() => fs.readdirSync(dl).some((x) => /-thumbnail\.png$/.test(x)), 15000), fs.readdirSync(dl));
+      if (f && process.env.TF_FFMPEG_CHECK !== '0') {
+        let info = ''; try { const ff = require(path.join(__dirname, '..', 'node_modules', 'ffmpeg-static')); info = require('child_process').spawnSync(ff, ['-hide_banner', '-i', f], { encoding: 'utf8' }).stderr; } catch (e) { info = String(e); }
+        try { const ff = require(path.join(__dirname, '..', 'node_modules', 'ffmpeg-static')); require('child_process').spawnSync(ff, ['-loglevel', 'error', '-y', '-ss', '0.4', '-i', f, '-frames:v', '1', path.join(OUT, '13-video-first-frame.png')]); } catch (e) {}
+        check('chosen FPS (25) and size (720p) are used', /25 fps/.test(info) && /(1280x720|720x1280|720x720)/.test(info), (info.match(/Video:.*$/m) || [info.slice(0, 200)])[0]);
+      }
+      check('export progress card closes when done', await until(() => ev('news', "document.getElementById('exOv').classList.contains('hidden')"), 10000));
+      check('"export complete" card with open-folder button', await until(() => ev('news', "!!document.querySelector('#tfDone [data-a=show]')"), 10000));
+      await shot('news', '12-export-done.png');
+      const again = await ev('news', "(async()=>{const e=await window.tfShell.exp.get();return e.fps+'|'+e.res+'|'+(e.dir||'')})()");
+      check('export choices are remembered', /^25\|720\|.*chosen-folder/.test(again), again);
     }
 
     /* 14. dialogs: nothing should have popped up by itself */

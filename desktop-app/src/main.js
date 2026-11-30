@@ -49,8 +49,12 @@ let hubSub = 'live';
 let picking = false;
 let adblock = true;
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
-function loadSettings() { try { const j = JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); if (typeof j.adblock === 'boolean') adblock = j.adblock; } catch (e) {} }
-function saveSettings() { try { fs.writeFileSync(settingsFile(), JSON.stringify({ adblock })); } catch (e) {} }
+let expCfg = { res: 1080, fps: 30, dir: '' };   // export choices, remembered
+function loadSettings() { try { const j = JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); if (typeof j.adblock === 'boolean') adblock = j.adblock; if (j.exp && typeof j.exp === 'object') expCfg = cleanExp(j.exp); } catch (e) {} }
+function cleanExp(o) { const res = [720, 1080].includes(+o.res) ? +o.res : 1080; const fps = [24, 25, 30, 60].includes(+o.fps) ? +o.fps : 30; let dir = typeof o.dir === 'string' ? o.dir.slice(0, 500) : ''; if (dir && !path.isAbsolute(dir)) dir = ''; return { res, fps, dir }; }
+function defaultOutDir() { return path.join(app.getPath('downloads'), OUT_DIR_NAME); }
+function outDir() { const d = expCfg.dir; if (d) { try { fs.mkdirSync(d, { recursive: true }); fs.accessSync(d, fs.constants.W_OK); return d; } catch (e) {} } const x = defaultOutDir(); fs.mkdirSync(x, { recursive: true }); return x; }
+function saveSettings() { try { fs.writeFileSync(settingsFile(), JSON.stringify({ adblock, exp: expCfg })); } catch (e) {} }
 const AD_HOSTS = ['doubleclick.net','googlesyndication.com','googleadservices.com','adservice.google.com','pagead2.googlesyndication.com','googletagservices.com','google-analytics.com','googletagmanager.com','adnxs.com','taboola.com','outbrain.com','criteo.com','criteo.net','pubmatic.com','rubiconproject.com','openx.net','adsrvr.org','amazon-adsystem.com','moatads.com','scorecardresearch.com','quantserve.com','facebook.net','connect.facebook.net','hotjar.com','clarity.ms','mgid.com','revcontent.com','popads.net','propellerads.com','adsterra.com','exoclick.com','onesignal.com','zedo.com','smartadserver.com','teads.tv','adform.net','yieldmo.com','sharethrough.com','media.net','casalemedia.com','indexww.com','lijit.com','sovrn.com','2mdn.net','serving-sys.com','adroll.com','chartbeat.com','chartbeat.net','ads-twitter.com','analytics.tiktok.com','ads.pubmatic.com','bidswitch.net','contextweb.com','gumgum.com','inmobi.com','adcolony.com','vdo.ai','vidazoo.com','dable.io','adskeeper.com','ad.gt','richaudience.com','tynt.com','sitescout.com','yandex.ru','mc.yandex.ru'];
 function isAdUrl(u) {
   try { const x = new URL(u); const h = x.hostname.toLowerCase();
@@ -356,8 +360,7 @@ function uniquePath(dir, name) {
 }
 function handleDownload(item) {
   try {
-    const dir = path.join(app.getPath('downloads'), OUT_DIR_NAME);
-    fs.mkdirSync(dir, { recursive: true });
+    const dir = outDir();
     const p = uniquePath(dir, item.getFilename());
     item.setSavePath(p);
     item.once('done', (e, state) => { if (state === 'completed') say('সেভ হয়েছে: ' + path.basename(p), { folder: p }); else say('সেভ করা যায়নি'); });
@@ -946,14 +949,30 @@ ipcMain.handle('render:finish', async (e, opts) => {
     try { const data = fs.readFileSync(j.out); cleanJob(); return { ok: true, bytes: data }; } catch (err) { cleanJob(); return { ok: false, msg: 'ফাইল পড়া যায়নি' }; }
   }
   try {
-    const dir = path.join(app.getPath('downloads'), OUT_DIR_NAME); fs.mkdirSync(dir, { recursive: true });
+    const dir = outDir();
     const dest = uniquePath(dir, j.name.replace(/\.mp4$/i, '') + '.mp4');
     try { fs.renameSync(j.out, dest); } catch (err) { fs.copyFileSync(j.out, dest); }
-    cleanJob();
+    cleanJob(); lastOut = dest;
     say('ভিডিও সেভ হয়েছে: ' + path.basename(dest), { folder: dest });
     return { ok: true, path: dest };
   } catch (err) { cleanJob(); return { ok: false, msg: 'ফাইল সেভ করা যায়নি' }; }
 });
+let lastOut = '';
+ipcMain.handle('exp:get', (e) => (fromApp(e) ? Object.assign({}, expCfg, { shown: expCfg.dir || defaultOutDir() }) : null));
+ipcMain.handle('exp:set', (e, o) => { if (!fromApp(e) || !o || typeof o !== 'object') return null; expCfg = cleanExp(Object.assign({}, expCfg, o)); saveSettings(); return Object.assign({}, expCfg, { shown: expCfg.dir || defaultOutDir() }); });
+ipcMain.handle('exp:pick-dir', async (e) => {
+  if (!fromApp(e)) return null;
+  if (SELFTEST && process.env.TF_TEST_PROFILE) { const d = path.join(process.env.TF_TEST_PROFILE, 'chosen-folder'); fs.mkdirSync(d, { recursive: true }); return d; }   // build checks: no real dialog
+  const r = await dialog.showOpenDialog(win, { title: 'ভিডিও কোথায় সেভ হবে', defaultPath: expCfg.dir || defaultOutDir(), properties: ['openDirectory', 'createDirectory'] });
+  return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+});
+// the thumbnail picture is saved next to the video it belongs to (only for the video just made)
+ipcMain.handle('render:thumb', (e, videoPath, buf) => {
+  if (!fromApp(e) || !lastOut || videoPath !== lastOut || !buf) return null;
+  const b = Buffer.from(buf); if (b.length > 30 * 1024 * 1024 || b[0] !== 0x89 || b[1] !== 0x50) return null;   // PNG only
+  try { const dest = uniquePath(path.dirname(lastOut), path.basename(lastOut, '.mp4') + '-thumbnail.png'); fs.writeFileSync(dest, b); return dest; } catch (err) { return null; }
+});
+ipcMain.handle('exp:show', (e, p) => { if (fromApp(e) && p && (p === lastOut || (fs.existsSync(p) && path.dirname(p) === path.dirname(lastOut)))) shell.showItemInFolder(p); return true; });
 ipcMain.handle('render:cancel', (e) => { if (!fromApp(e) || !job) return false; try { job.proc.kill(); } catch (err) {} cleanJob(); return true; });
 
 /* ---------- start ---------- */

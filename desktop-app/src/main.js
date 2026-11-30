@@ -90,13 +90,23 @@ function srcNameOf(link, site) {
 function hubState() {
   const pv = alive(views.paper) ? views.paper.webContents : null;
   return {
-    sub: hubSub, picking, adblock, basket, toProject: returnTab === 'news', back: returnTab === 'news' ? 'প্রজেক্টে ফিরুন' : returnTab === 'post' ? 'পোস্ট ও রিলে ফিরুন' : 'হোমে ফিরুন', papers: PAPERS,
+    sub: hubSub, picking, adblock, basket: basketForHome(), toProject: returnTab === 'news', back: returnTab === 'news' ? 'প্রজেক্টে ফিরুন' : returnTab === 'post' ? 'পোস্ট ও রিলে ফিরুন' : 'হোমে ফিরুন', papers: PAPERS,
     url: pv ? pv.getURL() : '',
     canBack: !!(pv && pv.navigationHistory.canGoBack()),
     canFwd: !!(pv && pv.navigationHistory.canGoForward())
   };
 }
-function basketForHome() { return basket.map((b) => ({ title: b.title, link: b.link, img: /^https?:/.test(b.img) ? b.img : '', hasImg: !!b.img, srcName: b.own ? 'নিজের লেখা' : b.srcName, own: !!b.own, ready: !!(b.text && b.text.length > 80) })); }
+const tinyCache = new Map();   // the user's own picture is shown in the panels as a small copy (fast to send)
+function tinyThumb(d) {
+  if (!/^data:image\//.test(d || '')) return d || '';
+  const k = d.length + ':' + d.slice(-64); if (tinyCache.has(k)) return tinyCache.get(k);
+  let out = '';
+  try { const ni = nativeImage.createFromDataURL(d); if (!ni.isEmpty()) out = 'data:image/jpeg;base64,' + ni.resize({ width: 240 }).toJPEG(80).toString('base64'); } catch (e) {}
+  if (tinyCache.size > 100) tinyCache.delete(tinyCache.keys().next().value);
+  tinyCache.set(k, out); return out;
+}
+const mediaView = (b) => (Array.isArray(b.media) ? b.media : []).map((m) => ({ id: m.id, kind: m.kind, thumb: m.thumb || '' }));
+function basketForHome() { return basket.map((b) => ({ title: b.title, link: b.link, img: /^https?:/.test(b.img) ? b.img : tinyThumb(b.img), hasImg: !!b.img, srcName: b.own ? 'নিজের লেখা' : b.srcName, own: !!b.own, ready: !!(b.text && b.text.length > 80), media: mediaView(b), noImg: !!b.noImg, mainId: b.mainId || '' })); }
 function pushState() {
   try { if (alive(views.home)) views.home.webContents.send('home:basket', basketForHome()); } catch (e) {}
   if (alive(views.bar)) views.bar.webContents.send('tf:state', { tab: activeTab, count: basket.length });
@@ -204,6 +214,73 @@ function pumpRead() {
       if (b && a && a.text && a.text.length > (b.text || '').length) { b.text = a.text.slice(0, 20000); if (!b.img && isHttpUrl(a.img)) b.img = a.img; if (!b.desc) b.desc = String(a.desc || '').slice(0, 600); saveBasket(); }
     }).catch(() => {}).finally(() => { readActive--; res(); pumpRead(); });
   }
+}
+
+/* ---------- pictures and videos the user adds to a picked news (right-hand panel) ----------
+   Files live in userData/basket-media. Videos are copied straight from disk (never through memory), pictures arrive
+   already made smaller by the panel. Each news keeps: media[] {id, kind, file, thumb}, mainId (the big picture),
+   noImg (the news' own photo was removed). */
+const bmDir = () => { const d = path.join(app.getPath('userData'), 'basket-media'); fs.mkdirSync(d, { recursive: true }); return d; };
+const BM_TYPE = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', m4v: 'video/mp4' };
+const BM_EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'video/x-m4v': 'm4v' };
+const BM_OK = /^[a-z0-9]{6,40}\.(jpg|png|webp|mp4|webm|mov|m4v)$/;
+const findItem = (link) => { const k = keyOf(link); return basket.find((b) => keyOf(b.link) === k); };
+function dropMedia(items) { for (const it of items || []) for (const m of (it && it.media) || []) { if (BM_OK.test(m.file)) fs.promises.rm(path.join(bmDir(), m.file), { force: true }).catch(() => {}); } }
+function cleanOrphanMedia() {
+  try { const keep = new Set(); basket.forEach((b) => (b.media || []).forEach((m) => keep.add(m.file)));
+    for (const f of fs.readdirSync(bmDir())) if (!keep.has(f)) fs.rmSync(path.join(bmDir(), f), { force: true }); } catch (e) {}
+}
+async function bmAdd(link, list) {
+  const it = findItem(link); if (!it) return { ok: false, msg: 'খবরটি পাওয়া যায়নি' };
+  it.media = Array.isArray(it.media) ? it.media : [];
+  let n = 0;
+  for (const m of (Array.isArray(list) ? list : []).slice(0, 30)) {
+    if (!m || typeof m !== 'object' || it.media.length >= 30) continue;
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    let ext = '';
+    try {
+      if (typeof m.path === 'string' && m.path && path.isAbsolute(m.path)) {          // a file on this PC: copied as it is
+        ext = path.extname(m.path).slice(1).toLowerCase().replace('jpeg', 'jpg'); if (!BM_TYPE[ext]) continue;
+        const st = await fs.promises.stat(m.path); if (!st.isFile() || st.size > 4 * 1024 * 1024 * 1024) continue;
+        await fs.promises.copyFile(m.path, path.join(bmDir(), id + '.' + ext));
+      } else if (m.data && BM_EXT[m.type]) {                                            // a picture made smaller by the panel
+        ext = BM_EXT[m.type]; const buf = Buffer.from(m.data); if (!buf.length || buf.length > 80 * 1024 * 1024) continue;
+        await fs.promises.writeFile(path.join(bmDir(), id + '.' + ext), buf);
+      } else continue;
+    } catch (e) { continue; }
+    const thumb = typeof m.thumb === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(m.thumb) && m.thumb.length < 600000 ? m.thumb : '';
+    it.media.push({ id, kind: BM_TYPE[ext].startsWith('video') ? 'video' : 'image', file: id + '.' + ext, thumb, name: String(m.name || '').replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 80) });
+    n++;
+  }
+  if (n) { saveBasket(); pushState(); }
+  return { ok: n > 0, msg: n ? '✔ ' + String(n).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[d]) + 'টি যোগ হয়েছে' : 'ফাইলটি যোগ করা যায়নি' };
+}
+function bmRemove(link, id) {
+  const it = findItem(link); if (!it) return false;
+  if (id === 'orig') { it.noImg = true; if (it.mainId === 'orig') it.mainId = ''; }
+  else { const m = (it.media || []).find((x) => x.id === id); if (!m) return false; it.media = it.media.filter((x) => x !== m); dropMedia([{ media: [m] }]); if (it.mainId === id) it.mainId = ''; }
+  saveBasket(); pushState(); return true;
+}
+function bmMain(link, id) {
+  const it = findItem(link); if (!it) return false;
+  if (id === 'orig') { if (!it.img) return false; it.noImg = false; } else if (!(it.media || []).some((x) => x.id === id && x.kind === 'image')) return false;
+  it.mainId = id; saveBasket(); pushState(); return true;
+}
+const bmData = async (m) => 'data:' + BM_TYPE[m.file.split('.').pop()] + ';base64,' + (await fs.promises.readFile(path.join(bmDir(), m.file))).toString('base64');
+// the big picture of a news + every other picture / video, in the order the user chose
+async function mediaForSend(b) {
+  const ms = Array.isArray(b.media) ? b.media.filter((m) => BM_OK.test(m.file) && fs.existsSync(path.join(bmDir(), m.file))) : [];
+  const hasOrig = !!b.img && !b.noImg;
+  let img = '', used = '';
+  try {
+    const want = b.mainId && b.mainId !== 'orig' ? ms.find((m) => m.id === b.mainId && m.kind === 'image') : null;
+    if (want) { img = await bmData(want); used = want.id; }
+    else if (hasOrig) { img = await imageForApp(b); used = 'orig'; }
+    else { const m = ms.find((x) => x.kind === 'image'); if (m) { img = await bmData(m); used = m.id; } }
+  } catch (e) {}
+  const extra = ms.filter((m) => m.id !== used).map((m) => ({ kind: m.kind, url: 'tfapp://news/__bm/' + m.file, name: m.name || m.file }));
+  if (hasOrig && used !== 'orig') { try { const o = await imageForApp(b); if (o) extra.unshift({ kind: 'image', url: o, name: 'news-photo' }); } catch (e) {} }
+  return { img, extra };
 }
 
 /* ---------- live feed ---------- */
@@ -380,6 +457,14 @@ function registerAppProtocol(ses) {
       if (!['post', 'news'].includes(u.hostname)) return new Response('Not found', { status: 404 });
       const root = path.join(APPS_DIR, u.hostname);
       let rel = decodeURIComponent(u.pathname); if (rel === '/' || rel === '') rel = '/index.html';
+      const bm = /^\/__bm\/([^/]+)$/.exec(rel);
+      if (bm) {   // a picture / video the user added to a picked news (only for the video editor)
+        if (u.hostname !== 'news' || !BM_OK.test(bm[1])) return new Response('Not found', { status: 404 });
+        const fp = path.join(bmDir(), bm[1]); if (!fs.existsSync(fp)) return new Response('Not found', { status: 404 });
+        const r = await net.fetch(pathToFileURL(fp).toString());
+        const h = new Headers(r.headers); h.set('Content-Type', BM_TYPE[bm[1].split('.').pop()]); h.set('X-Content-Type-Options', 'nosniff');
+        return new Response(r.body, { status: r.status, headers: h });
+      }
       const file = path.normalize(path.join(root, rel));
       if (!file.startsWith(root + path.sep)) return new Response('Forbidden', { status: 403 });
       const r = await net.fetch(pathToFileURL(file).toString());
@@ -464,7 +549,11 @@ function waitLoaded(wc) {
 
 /* ---------- patches that run inside the two apps (desktop version only) ---------- */
 const patchSrc = {};
-for (const n of ['news', 'post']) { try { patchSrc[n] = fs.readFileSync(path.join(__dirname, 'patches', n + '.js'), 'utf8'); } catch (e) { patchSrc[n] = ''; } }
+let panelSrc = ''; try { panelSrc = fs.readFileSync(path.join(__dirname, 'basket-panel.js'), 'utf8'); } catch (e) {}
+const PATCH_FILES = { news: ['news.js', 'news-render.js', 'news-ui.js'], post: ['post.js'] };
+for (const n of ['news', 'post']) {
+  patchSrc[n] = PATCH_FILES[n].map((f) => { try { return fs.readFileSync(path.join(__dirname, 'patches', f), 'utf8'); } catch (e) { return ''; } }).filter(Boolean);
+}
 
 /* ---------- send the basket to an app ---------- */
 let sendingNow = false;
@@ -484,7 +573,7 @@ async function sendFromBasketNow(kind, onlyLink) {
   hubSay('প্রস্তুত করা হচ্ছে…', 8000);
   const out = []; let idx = 0;
   await Promise.all(Array.from({ length: Math.min(4, list.length) }, async () => {
-    while (idx < list.length) { const i = idx++; out[i] = Object.assign({}, list[i], { img: await imageForApp(list[i]) }); }
+    while (idx < list.length) { const i = idx++; const md = await mediaForSend(list[i]); out[i] = Object.assign({}, list[i], { img: md.img, media: kind === 'video' ? md.extra : [] }); }
   }));
   const wc = views[target].webContents;
   if (kind === 'video') {
@@ -494,7 +583,7 @@ async function sendFromBasketNow(kind, onlyLink) {
     else await newProject(sendAspect || '', { chooser: false });
   } else if (!loaded[target]) { loadApp(target); await waitLoaded(wc); }
   for (let i = 0; i < 50; i++) { try { if (await wc.executeJavaScript('!!window.__tfDesk')) break; } catch (e) {} await new Promise((r) => setTimeout(r, 100)); }
-  const payload = JSON.stringify(out.map((x) => ({ title: x.title, link: x.link, img: x.img, desc: x.desc, text: x.text, srcName: x.srcName, date: x.date || 0 })));
+  const payload = JSON.stringify(out.map((x) => ({ title: x.title, link: x.link, img: x.img, desc: x.desc, text: x.text, srcName: x.srcName, date: x.date || 0, media: x.media || [] })));
   let code;
   if (kind === 'video') {
     code = '(()=>{const L=' + payload + '.map(x=>Object.assign(x,{date:x.date||0}));if(typeof nwUse!=="function")return "missing";nwUse(L);return "ok"})()';
@@ -509,7 +598,11 @@ async function sendFromBasketNow(kind, onlyLink) {
     if (r !== 'ok') { say('এই অংশটি এখন চালু করা যায়নি'); return false; }
   } catch (e) { say('এই অংশটি এখন চালু করা যায়নি'); return false; }
   // the picked news now live in the project / reel → the basket starts empty for the next one
-  if (kind !== 'card') { const sent = new Set(list.map((b) => keyOf(b.link))); basket = basket.filter((b) => !sent.has(keyOf(b.link))); saveBasket(); pushState(); }
+  if (kind !== 'card') {
+    const sent = new Set(list.map((b) => keyOf(b.link))), gone = basket.filter((b) => sent.has(keyOf(b.link)));
+    basket = basket.filter((b) => !sent.has(keyOf(b.link))); saveBasket(); pushState();
+    setTimeout(() => dropMedia(gone), 10 * 60 * 1000);   // the editor has copied them by then
+  }
   return true;
 }
 
@@ -577,7 +670,9 @@ function createWindow() {
   });
   setInterval(() => { if (activeTab === 'news') autosaveNews().catch(() => {}); }, 60000);
 
-  for (const n of ['news', 'post']) views[n].webContents.on('did-finish-load', () => { if (patchSrc[n]) views[n].webContents.executeJavaScript(patchSrc[n]).catch(() => {}); });
+  // each patch file runs on its own, so a problem in one never stops the others
+  for (const n of ['home', 'hub']) views[n].webContents.on('did-finish-load', () => { if (panelSrc) views[n].webContents.executeJavaScript(panelSrc).catch((e) => console.error('panel', e && e.message)); });
+  for (const n of ['news', 'post']) views[n].webContents.on('did-finish-load', async () => { for (const src of patchSrc[n]) { try { await views[n].webContents.executeJavaScript(src); } catch (e) { console.error('patch', n, e && e.message); } } });
 
   const pw = views.paper.webContents;
   for (const ev of ['did-navigate', 'did-navigate-in-page', 'did-stop-loading']) pw.on(ev, pushState);
@@ -629,8 +724,14 @@ ipcMain.on('hub:paper-cmd', (e, cmd) => {
   else if (cmd === 'reload') pw.reload();
 });
 ipcMain.handle('hub:add', (e, item) => (from(e, 'hub') ? addToBasket(item) : null));
-ipcMain.handle('hub:remove', (e, link) => { if (!from(e, 'hub')) return null; const k = keyOf(link); basket = basket.filter((b) => keyOf(b.link) !== k); saveBasket(); pushState(); return true; });
-ipcMain.handle('hub:clear', (e) => { if (!from(e, 'hub')) return null; basket = []; saveBasket(); pushState(); return true; });
+function removeFromBasket(link) { const k = keyOf(link); dropMedia(basket.filter((b) => keyOf(b.link) === k)); basket = basket.filter((b) => keyOf(b.link) !== k); saveBasket(); pushState(); return true; }
+function clearBasket() { dropMedia(basket); basket = []; saveBasket(); pushState(); return true; }
+ipcMain.handle('hub:remove', (e, link) => (from(e, 'hub') ? removeFromBasket(String(link)) : null));
+ipcMain.handle('hub:clear', (e) => (from(e, 'hub') ? clearBasket() : null));
+const homeOrHub = (e) => from(e, 'home') || from(e, 'hub');
+ipcMain.handle('bm:add', (e, link, list) => (homeOrHub(e) ? bmAdd(String(link), list) : null));
+ipcMain.handle('bm:remove', (e, link, id) => (homeOrHub(e) ? bmRemove(String(link), String(id)) : false));
+ipcMain.handle('bm:main', (e, link, id) => (homeOrHub(e) ? bmMain(String(link), String(id)) : false));
 ipcMain.handle('hub:send', async (e, kind, link) => {
   if (!from(e, 'hub') || !['video', 'reel', 'card'].includes(kind)) return null;
   await sendFromBasket(kind, link || ''); return true;
@@ -824,8 +925,8 @@ ipcMain.handle('home:new', async (e, kind) => {
   return false;
 });
 ipcMain.handle('home:basket', (e) => (from(e, 'home') ? basketForHome() : null));
-ipcMain.handle('home:basket-remove', (e, link) => { if (!from(e, 'home')) return null; const k = keyOf(String(link)); basket = basket.filter((b) => keyOf(b.link) !== k); saveBasket(); pushState(); return true; });
-ipcMain.handle('home:basket-clear', (e) => { if (!from(e, 'home')) return null; basket = []; saveBasket(); pushState(); return true; });
+ipcMain.handle('home:basket-remove', (e, link) => (from(e, 'home') ? removeFromBasket(String(link)) : null));
+ipcMain.handle('home:basket-clear', (e) => (from(e, 'home') ? clearBasket() : null));
 ipcMain.handle('home:add-link', async (e, url) => { if (!from(e, 'home')) return null; url = String(url || '').trim(); if (!isHttpUrl(url)) return { ok: false, msg: 'ঠিক লিংক দিন (https://… দিয়ে শুরু)' }; return collectStory(url); });
 ipcMain.handle('home:add-own', (e, o) => {
   if (!from(e, 'home') || !o || typeof o !== 'object') return null;
@@ -1073,7 +1174,8 @@ else {
     try { const t = app.getPath('temp'); for (const d of fs.readdirSync(t)) if (/^tfms-/.test(d)) fs.rmSync(path.join(t, d), { recursive: true, force: true }); } catch (e) {}   // leftovers of an interrupted render
     for (const n of ['news', 'post']) { const ses = session.fromPartition(PARTS[n]); registerAppProtocol(ses); setupAppSession(ses); }
     if (SELFTEST && process.env.TF_TEST_PRELOAD) for (const n of ['news', 'post', 'home', 'hub']) { const ss = session.fromPartition(PARTS[n]); if (ss.registerPreloadScript) ss.registerPreloadScript({ type: 'frame', filePath: process.env.TF_TEST_PRELOAD }); else ss.setPreloads([process.env.TF_TEST_PRELOAD]); }   // build checks only
-    registerThumbProtocol(session.fromPartition(PARTS.hub));
+    registerThumbProtocol(session.fromPartition(PARTS.hub)); registerThumbProtocol(session.fromPartition(PARTS.home));
+    cleanOrphanMedia();
     setupPaperSession(session.fromPartition(PARTS.paper));
     createWindow();
     if (!SELFTEST) { setTimeout(() => checkUpdate().catch(() => {}), 8000); setInterval(() => checkUpdate().catch(() => {}), 2 * 60 * 60 * 1000); }

@@ -1,5 +1,5 @@
 'use strict';
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('home', {
   state: () => ipcRenderer.invoke('home:state'),
   create: (kind) => ipcRenderer.invoke('home:new', String(kind)),
@@ -19,4 +19,11 @@ contextBridge.exposeInMainWorld('home', {
   exp: (o) => ipcRenderer.invoke('home:exp', o || null),
   pickDir: () => ipcRenderer.invoke('home:pick-dir'),
   brand: (o) => ipcRenderer.invoke('home:brand', o || null)
+});
+// pictures / videos added to a picked news (shared by the home screen and the "খবর" tab)
+contextBridge.exposeInMainWorld('tfBasket', {
+  add: (link, list) => ipcRenderer.invoke('bm:add', String(link), Array.isArray(list) ? list : []),
+  remove: (link, id) => ipcRenderer.invoke('bm:remove', String(link), String(id)),
+  main: (link, id) => ipcRenderer.invoke('bm:main', String(link), String(id)),
+  pathOf: (f) => { try { return webUtils.getPathForFile(f) || ''; } catch (e) { return ''; } }
 });

@@ -196,6 +196,11 @@ module.exports = async (T) => {
       const a=document.getElementById('wrAns');a.value='\u0060\u0060\u0060json\\n'+JSON.stringify(j,null,1)+'\\n\u0060\u0060\u0060';a.dispatchEvent(new Event('input'));document.getElementById('wrApplyW').click();return 1})()`);
     await sleep(1500);
     const jr = await ev('news', `(()=>{const bad=scenes.filter(x=>/[{}]|"script"|"title"/.test(x.text||''));return JSON.stringify({n:scenes.length,bad:bad.length,first:(document.getElementById('script').value||'').slice(0,20)})})()`).then(JSON.parse);
+    check('pasted Gemini answer stays in its box after applying', await ev('news', "document.getElementById('wrAns').value.length>50&&document.getElementById('wrAns').dataset.applied==='1'"));
+    const eng = await ev('news', `(()=>{const p=window.tfAppPrompt('পরীক্ষা');const r=window.tfEngage('# এক\\nক\\n\\n# দুই\\nখ\\n\\n# তিন\\nগ');return JSON.stringify({p:/AUDIENCE ENGAGEMENT/.test(p)&&/কমেন্টে/.test(p),n:(r.match(/কমেন্ট|লাইক|ফলো|সাথে থাকুন/g)||[]).length,date:settings.date===bnToday()})})()`).then(JSON.parse);
+    check('Gemini prompt asks for questions / like / comment lines', eng.p, eng);
+    check('"হুবহু" script also gets varied engagement lines', eng.n >= 2, eng);
+    check('the date is today automatically', eng.date, eng);
     check('Gemini JSON answer (in ``` fences) builds clean scenes', jr.n > 5 && jr.bad === 0 && !/^\s*[{`]/.test(jr.first), jr);
     await sleep(1500);
     const pb = await ev('news', `(()=>{const out={wrong:0,withPic:0};scenes.forEach(sc=>{if(sc.special||sc.isChapter)return;let im=null;try{im=scImg(sc);}catch(e){}if(!im)return;const gi=GALLERY.findIndex(g=>g.img===im);if(gi<0)return;out.withPic++;if(!galleryFor(sc).includes(gi))out.wrong++;});

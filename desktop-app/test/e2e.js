@@ -213,6 +213,19 @@ module.exports = async (T) => {
     const pc = await ev('news', `(()=>{const st=window.tfThStories(),d=window.tfThData();return JSON.stringify({m:d.mainIdx,ok:d.main===st[3].pic,head:d.head})})()`).then(JSON.parse);
     check('user can make another story the big one (photo follows)', pc.m === 4 && pc.ok && pc.head === 'চিকিৎসক আটক', pc);
     await ev('news', `(()=>{window.tfThSet("mainIdx",0);return 1})()`);
+    // every thumbnail story: own text, order, photo can be changed by hand
+    const te = await ev('news', `(async()=>{window.tfShowPane&&window.tfShowPane('thumb');window.tfThItems();const box=document.getElementById('thItems');const rows=box?box.querySelectorAll('.thIt').length:0;
+      const inp=box.querySelector('.thIt[data-n="2"] input');inp.value='ডলার নিয়ে নতুন লেখা';inp.dispatchEvent(new Event('input',{bubbles:true}));
+      let d=window.tfThData();const t1=d.items.includes('ডলার নিয়ে নতুন লেখা');
+      box.querySelector('.thIt[data-n="2"] [data-a=up]').click();d=window.tfThData();const o1=d.order.slice(0,2).join(',');
+      const bigBefore=d.mainIdx;box.querySelectorAll('.thIt')[1].querySelector('[data-a=up]').click();d=window.tfThData();
+      const st=window.tfThStories();const ok=d.main===(st[d.mainIdx-1]&&st[d.mainIdx-1].pic);
+      return JSON.stringify({rows,t1,o1,bigBefore,bigAfter:d.mainIdx,ok,head:d.head})})()`).then(JSON.parse);
+    check('thumbnail editor lists every story', te.rows >= 5, te);
+    await ev('news', "(()=>{const b=document.getElementById('thItems');if(b)b.scrollIntoView({block:'center'});return 1})()"); await sleep(400); await shot('news', '09m-thumb-editor.png');
+    check('a thumbnail line can be rewritten by hand', te.t1, te);
+    check('thumbnail stories can be re-ordered, and any can be moved to the top (big) — its photo follows', te.bigAfter !== te.bigBefore && te.ok && te.head === 'ডলার নিয়ে নতুন লেখা', te);
+    await ev('news', `(()=>{window.tfThSet("mainIdx",0);window.tfThSet("order",[]);window.tfThSet("txt",{});return 1})()`);
     await shot('news', '09b-json-answer.png');
     // the paused preview at 0:00 shows the THUMBNAIL (first frame), then it blurs / zooms away into the intro
     await ev('news', "(()=>{pause();T=0;dirty=true;return 1})()"); await sleep(600);

@@ -40,6 +40,7 @@
     const CH = TPL.chapter, orig = CH.draw;
     CH.draw = function (sc, t) {
       if (!headSc(sc)) return orig.apply(this, arguments);
+      try { if (window.tfV15 && window.tfV15.chapter16 && window.tfV15.chapter16(sc, t)) return; } catch (e) {}
       rect(0, 0, W, H, settings.style === 'news' ? C.ink : C.blue); noiseOver();
       const lp = eo(prog(t, .05, .9)); ctx.save(); ctx.setLineDash([22, 16]); line(0, 560, W * lp, 560, 'rgba(255,255,255,.75)', 3); ctx.restore();
       const cp = BACK(prog(t, .1, .7)); if (cp > 0) circ(1440, 540, 310 * cp, C.red);
@@ -186,7 +187,8 @@
   }
 
   /* ---------- 5) vertical / square page ---------- */
-  const headOf = (sc) => LIVE ? sc.text : (sc.special ? (settings.brand || '') : (sc.isChapter ? sc.chapterTitle : (sc.chapterTitle || PL(sc).head || scHead(sc))));
+  const V15 = () => (window.tfV15 && settings.vPro !== false && !LIVE) ? window.tfV15 : null;
+  const headOf = (sc) => V15() ? V15().headText(sc) : LIVE ? sc.text : (sc.special ? (settings.brand || '') : (sc.isChapter ? sc.chapterTitle : (sc.chapterTitle || PL(sc).head || scHead(sc))));
   function headStart(sc, head) {
     if (sc._hh === head && sc._hs != null) return sc._hs;
     const i = scenes.indexOf(sc); let s = sc.start || 0;
@@ -206,7 +208,8 @@
     const ds = LIVE ? bnClock() : (settings.style === 'news' ? settings.date : ''); if (ds) text(ds, MW - 44, br / 2 + 10, top < 300 ? 22 : 28, 'rgba(255,255,255,.75)', 'right', 600);
     // top headline: comes in line by line each time it changes
     const head = headOf(sc); const avail = top - br - 28;
-    if (head && avail > 40) {
+    if (head && avail > 40 && V15()) { try { V15().head(sc, T, head, 44, br, avail, MW); } catch (e) { console.warn('v15 head', e); } }
+    else if (head && avail > 40) {
       const size0 = Math.min(86, Math.max(40, avail / 2.7));
       let { size, lines } = fitLines(head, MW - 88, size0, 34, avail, 1.22, 700);
       const maxL = Math.max(1, Math.floor(avail / (size * 1.22))); if (lines.length > maxL) { lines = lines.slice(0, maxL); lines[maxL - 1] += '…'; }
@@ -215,7 +218,8 @@
       const bar = E(lt / .5); if (bar < 1) rect(44, y0 - size * .95 - 14, (MW - 88) * bar, 4, C.red);
       lines.forEach((l, i) => animLine(l, 44, y0 + i * size * 1.22, size, '#fff', 'left', 700, LIVE ? 1 : E((lt - .08 - i * .14) / .42), v));
     }
-    ctx.drawImage(sceneCv, 0, top, MW, sh); rect(0, top, MW * (total ? T / total : 0), 7, C.red); line(0, top + sh, MW, top + sh, C.ink, 4);
+    let bandOk = false; try { bandOk = !!(V15() && V15().band(sc, T, t, top, MW, sh)); } catch (e) { console.warn('v15 band', e); }
+    if (!bandOk) ctx.drawImage(sceneCv, 0, top, MW, sh); rect(0, top, MW * (total ? T / total : 0), 7, C.red); line(0, top + sh, MW, top + sh, C.ink, 4);
     const tkH = MH > 1500 ? 78 : 60; const tkY = MH > 1500 ? MH - 250 : MH - tkH;
     if (settings.ticker) drawTicker(0, tkY, MW, tkH, LIVE ? performance.now() / 1000 : T);
     const by0 = top + sh + 20, by1 = (settings.ticker ? tkY : MH) - 20;
@@ -231,6 +235,7 @@
         lines.forEach((l, i) => animLine(l, MW / 2, y0 + i * lh, size, C.ink, 'center', 700, E((lt - .06 - i * .12) / .38), v));
       }
     }
+    else if (sc.isChapter && V15()) { try { V15().fill(sc, T, t, by0, by1, MW); } catch (e) { console.warn('v15 fill', e); } }
     else if (!sc.isChapter && LIVE && by1 - by0 > 80) { mono('সর্বশেষ খবর · ' + bnClock(), MW / 2, (by0 + by1) / 2, 26, C.mid, 'center'); }
     if (MH > 1500 && settings.ticker) ctaStrip(MW, tkY + tkH, MH - tkY - tkH, LIVE ? performance.now() / 1000 : T);
     ctx = sctx;

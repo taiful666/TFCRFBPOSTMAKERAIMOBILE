@@ -424,10 +424,12 @@ module.exports = async (T) => {
       const got = await until(() => fs.existsSync(dl) && fs.readdirSync(dl).some((f) => f.endsWith('.mp4')), 420000, 1000);
       const f = got && fs.readdirSync(dl).filter((x) => x.endsWith('.mp4')).map((x) => path.join(dl, x))[0];
       check('video export makes an MP4 in the chosen folder', !!f && fs.statSync(f).size > 50000, f);
+      check('video file name is SEO friendly (channel + News + date)', !!f && /(News (Update|Shorts)|নিউজ (আপডেট|শর্টস)) - .*\d{4}-\d{2}-\d{2}\.mp4$/.test(path.basename(f)), f && path.basename(f));
       check('thumbnail picture is saved next to the video', await until(() => fs.readdirSync(dl).some((x) => /-thumbnail\.png$/.test(x)), 15000), fs.readdirSync(dl));
       if (f && process.env.TF_FFMPEG_CHECK !== '0') {
         let info = ''; try { const ff = require(path.join(__dirname, '..', 'node_modules', 'ffmpeg-static')); info = require('child_process').spawnSync(ff, ['-hide_banner', '-i', f], { encoding: 'utf8' }).stderr; } catch (e) { info = String(e); }
         try { const ff = require(path.join(__dirname, '..', 'node_modules', 'ffmpeg-static')); require('child_process').spawnSync(ff, ['-loglevel', 'error', '-y', '-ss', '0.4', '-i', f, '-frames:v', '1', path.join(OUT, '13-video-first-frame.png')]); } catch (e) {}
+        check('title / channel are written inside the MP4', /title\s*:/.test(info) && /artist\s*:/.test(info), (info.match(/Metadata:[\s\S]{0,300}/) || [''])[0]);
         check('chosen FPS (25) and size (720p) are used', /25 fps/.test(info) && /(1280x720|720x1280|720x720)/.test(info), (info.match(/Video:.*$/m) || [info.slice(0, 200)])[0]);
       }
       check('export progress card closes when done', await until(() => ev('news', "document.getElementById('exOv').classList.contains('hidden')"), 10000));

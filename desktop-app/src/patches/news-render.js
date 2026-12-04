@@ -290,10 +290,18 @@
         const host = sv.closest('label') || sv;
         host.parentNode.insertBefore(seg('tfSfxStyle', [['pro', 'প্রফেশনাল'], ['classic', 'ক্লাসিক']], settings.sfxStyle || 'pro', (v) => { settings.sfxStyle = v; try { save(); } catch (e) {} try { playSfx('hit'); } catch (e) {} }), host);
       }
-      const ct = document.getElementById('setCta');
-      if (ct && !document.getElementById('tfCtaEvery')) {
-        const host = ct.closest('label') || ct;
-        host.parentNode.insertBefore(seg('tfCtaEvery', [[3, '৩ সে.'], [4, '৪ সে.'], [6, '৬ সে.'], [8, '৮ সে.']], settings.ctaEvery || 4, (v) => { settings.ctaEvery = +v; try { save(); } catch (e) {} dirty = true; }), host.nextSibling);
+      // follow / like button under the ticker (9:16): how often it changes, or off
+      const ct = document.getElementById('setCta'), ss = document.getElementById('tfSfxStyle');
+      if ((ct || ss) && !document.getElementById('tfCtaEvery')) {
+        const cur = settings.cta === false ? 'off' : (settings.ctaEvery || 4);
+        const el = seg('tfCtaEvery', [[3, '৩ সে.'], [4, '৪ সে.'], [6, '৬ সে.'], [8, '৮ সে.'], ['off', 'বন্ধ']], cur, (v) => {
+          if (v === 'off') settings.cta = false; else { settings.cta = true; settings.ctaEvery = +v; }
+          if (ct) ct.checked = settings.cta !== false;
+          try { save(); } catch (e) {} dirty = true;
+        });
+        el.title = 'ফলো / লাইক বাটন';
+        const host = ct ? (ct.closest('label') || ct) : ss;
+        host.parentNode.insertBefore(el, host.nextSibling);
       }
     } catch (e) {}
   }

@@ -1102,9 +1102,15 @@ ipcMain.handle('render:start', async (e, o) => {
     const enc = await probeHw();
     args.push('-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p', ...vArgs(enc, fps));
     if (wav) args.push('-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-shortest'); else args.push('-an');
+    // title / channel / description / tags inside the MP4 (players, Windows and YouTube can read them)
+    const meta = o.meta && typeof o.meta === 'object' ? o.meta : null;
+    if (meta) {
+      const KEYS = ['title', 'artist', 'album_artist', 'album', 'genre', 'date', 'comment', 'description', 'synopsis', 'keywords', 'copyright', 'encoder'];
+      for (const k of KEYS) { const v = meta[k]; if (typeof v !== 'string' || !v.trim()) continue; args.push('-metadata', k + '=' + v.replace(/[\u0000-\u0008\u000b-\u001f]/g, ' ').slice(0, 4000)); }
+    }
     args.push('-movflags', '+faststart', out);
     const proc = spawn(bin, args, { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
-    const j = { proc, dir, out, err: '', enc: enc || 'libx264', name: String(o.name || 'video').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').slice(0, 100) || 'video' };
+    const j = { proc, dir, out, err: '', enc: enc || 'libx264', name: String(o.name || 'video').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').slice(0, 150).trim() || 'video' };
     j.done = new Promise((res) => { proc.on('close', (code) => res(code)); proc.on('error', () => res(-1)); });
     proc.stderr.on('data', (d) => { j.err = (j.err + d).slice(-1500); });
     proc.stdin.on('error', () => {});

@@ -145,9 +145,9 @@
   let ctaReal = null;   // the user's like/follow choice while the old pop-ups are switched off for one frame
   function ctaStrip(MW, y0, h, T) {
     const brand = String(settings.brand || '').trim();
-    if ((ctaReal !== null ? ctaReal : settings.cta) === false) { if (brand) text('ফলো করুন: ' + brand, MW / 2, y0 + h / 2 + 10, 30, C.mid, 'center', 600); return; }
+    if ((ctaReal !== null ? ctaReal : settings.cta) === false) { if (brand) text('সাবস্ক্রাইব / ফলো করুন: ' + brand, MW / 2, y0 + h / 2 + 10, 30, C.mid, 'center', 600); return; }
     const items = [
-      { k: 'follow', t: brand ? 'ফলো করুন · ' + brand : 'ফলো করুন', c: '#E5391B' },
+      { k: 'follow', t: brand ? 'সাবস্ক্রাইব / ফলো · ' + brand : 'সাবস্ক্রাইব / ফলো', c: '#E5391B' },
       { k: 'like', t: 'লাইক দিন', c: '#1F6FEB' },
       { k: 'share', t: 'শেয়ার করুন', c: '#0F8A5F' },
       { k: 'comment', t: 'কমেন্টে মত জানান', c: '#7C3AED' }];

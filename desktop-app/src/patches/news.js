@@ -143,7 +143,15 @@
       try {
         await new Promise((r) => setTimeout(r, 30));
         const wav = await mixAudio();
-        const st = await R.start({ w: cv.width, h: cv.height, fps, wav, name: (settings.brand || 'TF-News').replace(/[^\wঀ-৿-]+/g, '-') + '-' + settings.aspect.replace(':', 'x') + '-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') });
+        // SEO-friendly file name ("<Channel> News Update - <title> - <date>") and the same details written inside the MP4
+        let vName = (settings.brand || 'TF-News').replace(/[^\wঀ-৿-]+/g, '-') + '-' + settings.aspect.replace(':', 'x') + '-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-'), vMeta = null;
+        try {
+          if (typeof window.tfVideoMeta === 'function' && typeof window.tfSeoName === 'function') {
+            const m = window.tfVideoMeta(); vName = window.tfSeoName(m, 'mp4').replace(/\.mp4$/i, '');
+            vMeta = { title: m.full, artist: m.brand, album_artist: m.brand, album: m.label, genre: 'News', date: m.date, comment: m.desc, description: m.desc, synopsis: m.desc, keywords: (m.tags || []).join(', '), copyright: '© ' + m.year + ' ' + m.brand, encoder: 'TF News Studio' };
+          }
+        } catch (e) { console.warn('video name / metadata', e); }
+        const st = await R.start({ w: cv.width, h: cv.height, fps, wav, name: vName, meta: vMeta });
         if (!st || !st.ok) throw Object.assign(new Error((st && st.msg) || 'engine'), { engine: true });
         started = true;
         const t0 = performance.now(), pend = []; let chain = Promise.resolve();

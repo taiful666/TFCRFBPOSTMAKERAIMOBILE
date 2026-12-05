@@ -79,15 +79,18 @@
       const { TL, vo, voicePos, vOutT, mSeg } = X();
       const sr = 44100, oc = new OfflineAudioContext(2, Math.max(sr, Math.ceil(total * sr)), sr);
       const bus = oc.createGain(); bus.connect(oc.destination);
-      let any = false, voiceBuf = null;
+      let any = false, voiceBuf = null, vGain = null, CB = null;
       if (hasAudio && audioEl.src) {
         try {
           voiceBuf = await decode(oc, audioEl.src);
-          const src = oc.createBufferSource(); src.buffer = voiceBuf; src.connect(bus);
+          const src = oc.createBufferSource(); src.buffer = voiceBuf; vGain = oc.createGain(); src.connect(vGain); vGain.connect(bus);
           const o = vo(), a = TL.vIn || 0, b = vOutT(), when = Math.max(0, o + a), off = when - o;
           if (b - off > .05) { src.start(when, off, b - off); any = true; }
         } catch (e) { voiceBuf = null; }
       }
+      // the video in the middle: its own sound (speaker), and who-is-talking for the ducking below
+      try { CB = window.tfBandVideo ? await window.tfBandVideo.audioMix(oc, bus) : null; if (CB) any = true; } catch (e) { console.error('band video sound', e); CB = null; }
+      if (CB && vGain) { let last = -1; for (let t = 0; t <= total + .05; t += .05) { const v = CB.speakAt(t) ? CB.duckV : 1; if (v !== last) { vGain.gain.setTargetAtTime(v, t, .06); last = v; } } }
       if (hasMusic && musicEl.src && +settings.musicVol > 0) {
         try {
           const mb = await decode(oc, musicEl.src);
@@ -108,6 +111,7 @@
             const vAct = voicePos(t) != null; let tgt, tc = .3;
             if (vAct) { if (settings.duck !== false && speakAt(t - vo()) && !big) { tgt = base * .22; tc = .06; } else tgt = base * (big ? 1 : .7); }
             else tgt = base * (big ? 1.1 : .85);
+            if (CB && CB.speakAt(t)) { tgt = Math.min(tgt, base * CB.duckM); tc = .06; }   // the speaker in the video talks: music goes down
             tgt *= clampf((t - o) / .8) * clampf((total - t) / 2.5);
             g.gain.setTargetAtTime(Math.min(1, tgt), t, tc);
           }

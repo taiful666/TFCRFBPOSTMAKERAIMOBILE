@@ -78,7 +78,7 @@
   function draw(sc, T, t, top, MW, sh) {
     if (!on()) return false;
     if (!sc || sc.special) { if (!vid.paused && !exportingNow()) vid.pause(); return false; }
-    if (!exportingNow()) sync(T);
+    if (!exportingNow()) { sync(T); previewSound(); }
     const c = crop(), vw = vid.videoWidth, vh = vid.videoHeight;
     ctx.save(); ctx.beginPath(); ctx.rect(0, top, MW, sh); ctx.clip();
     ctx.fillStyle = '#0B0E18'; ctx.fillRect(0, top, MW, sh);
@@ -102,6 +102,81 @@
     ctx.restore();
     return true;
   }
+  /* ---------- the clip's own sound: volume, and music / voice go down while the speaker talks ---------- */
+  const vol = () => { const v = S().vol; return v == null ? 1 : Math.max(0, Math.min(2, +v)); };
+  const duckM = () => { const v = S().dm; return v == null ? .15 : Math.max(0, Math.min(1, +v)); };
+  const duckV = () => { const v = S().dv; return v == null ? .35 : Math.max(0, Math.min(1, +v)); };
+  const bKey = () => blob ? [blob.name || 'clip', blob.size, blob.lastModified || 0].join('|') : '';
+  async function callR(fn, o) {
+    const R = window.tfShell && window.tfShell.render; if (!R || !R[fn] || !blob) return null;
+    o = Object.assign({ key: bKey() }, o); let r = await R[fn](o);
+    if (r && r.need) r = await R[fn](Object.assign({ buf: await blob.arrayBuffer() }, o));
+    return r;
+  }
+  let aud = null, audBusy = null, audTimer = 0;
+  async function loadAudio() {
+    if (!vid || !blob) { aud = null; return null; }
+    const [a, b] = range(), k = bKey() + '|' + a.toFixed(2) + '|' + b.toFixed(2);
+    if (aud && aud.k === k) return aud; if (audBusy && audBusy.k === k) return audBusy.p;
+    const p = (async () => {
+      try {
+        const r = await callR('bvAudio', { a, len: b - a });
+        if (!r || !r.ok) { aud = { k, a, len: b - a, none: !!(r && r.none) }; return aud; }
+        const ab = r.wav.buffer.slice(r.wav.byteOffset, r.wav.byteOffset + r.wav.byteLength);
+        const buf = await new OfflineAudioContext(1, 1, 48000).decodeAudioData(ab);
+        // loudness every 50 ms → where the speaker talks
+        const ch = buf.getChannelData(0), w = Math.floor(buf.sampleRate * .05), n = Math.floor(ch.length / w), act = new Float32Array(n);
+        let peak = 0; for (let i = 0; i < n; i++) { let sum = 0; for (let j = 0; j < w; j += 4) { const x = ch[i * w + j]; sum += x * x; } act[i] = Math.sqrt(sum / (w / 4)); if (act[i] > peak) peak = act[i]; }
+        aud = { k, a, len: b - a, buf, act, thr: Math.max(.012, peak * .14) }; return aud;
+      } catch (e) { console.warn('band video sound', e); aud = { k, a, len: b - a, none: true }; return aud; }
+      finally { audBusy = null; }
+    })();
+    audBusy = { k, p }; return p;
+  }
+  const audSoon = () => { clearTimeout(audTimer); audTimer = setTimeout(() => { loadAudio().then(redraw); }, 500); };
+  function speakAt(T) {
+    if (!on() || !aud || !aud.act || vol() <= 0) return false;
+    try { const sc = scenes[sceneAt(Math.min(T, total - .001))]; if (!sc || sc.special) return false; } catch (e) {}
+    const i = Math.floor((timeAt(T) - aud.a) / .05); for (let k = i - 2; k <= i + 2; k++) { const x = aud.act[((k % aud.act.length) + aud.act.length) % aud.act.length]; if (x > aud.thr) return true; }
+    return false;
+  }
+  // preview: the clip's sound through the app's sound graph (so it can go above 100 %)
+  function previewSound() {
+    const v = vol();
+    if (v <= 0) { vid.muted = true; return; }
+    try {
+      if (!vid._g && typeof ensureGraph === 'function') { ensureGraph(); if (actx && master) { const src = actx.createMediaElementSource(vid), g = actx.createGain(); src.connect(g); g.connect(master); vid._g = g; } }
+      if (vid._g) { vid._g.gain.value = v; vid.volume = 1; } else vid.volume = Math.min(1, v);
+    } catch (e) { vid.volume = Math.min(1, v); }
+    vid.muted = false;
+  }
+  try {
+    const _df = duckFrame;
+    duckFrame = function () {
+      _df.apply(this, arguments);
+      try {
+        const sp = isPlaying() && !exportingNow() && speakAt(T);
+        if (sp && musicGain && actx && hasMusic) musicGain.gain.setTargetAtTime(Math.min(1, (+settings.musicVol || 0) * duckM()), actx.currentTime, .06);
+        if (hasAudio && audioEl) { const tv = sp ? duckV() : 1; if (Math.abs(audioEl.volume - tv) > .01) audioEl.volume = tv; }
+      } catch (e) {}
+    };
+  } catch (e) {}
+  // file: the clip's sound is placed under every part where the video shows; returns who-is-talking for the mix
+  async function audioMix(oc, bus) {
+    if (!on() || vol() <= 0) return null;
+    const A = await loadAudio(); if (!A || !A.buf) return null;
+    const segs = []; scenes.forEach((x) => { if (x.special) return; const t0 = x.start, t1 = x.start + x.dur; const L = segs[segs.length - 1]; if (L && Math.abs(L[1] - t0) < .02) L[1] = t1; else segs.push([t0, t1]); });
+    const len = A.buf.duration;
+    segs.forEach(([t0, t1]) => {
+      if (t1 - t0 < .05) return;
+      const src = oc.createBufferSource(); src.buffer = A.buf; src.loop = true; src.loopStart = 0; src.loopEnd = len;
+      const g = oc.createGain(); g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol(), t0 + .04); g.gain.setValueAtTime(vol(), Math.max(t0 + .04, t1 - .05)); g.gain.linearRampToValueAtTime(0, t1);
+      src.connect(g); g.connect(bus);
+      const off = Math.max(0, Math.min(len - .001, timeAt(t0) - A.a)); src.start(t0, off); src.stop(t1 + .01);
+    });
+    return { speakAt, duckM: duckM(), duckV: duckV() };
+  }
+
   /* ---------- file export: ready-made frames from FFmpeg (fast, steady); seeking is only the fallback ---------- */
   let exp = null;
   async function prep(fps, canvasW) {
@@ -109,7 +184,7 @@
     const R = window.tfShell && window.tfShell.render; if (!on() || !R || !R.bvPrep || !blob) return false;
     try {
       const [a, b] = range(), c = crop(), MW = ASPECTS[settings.aspect][0], sh = Math.round(1080 * MW / 1920), k = (canvasW || MW) / MW;
-      const r = await R.bvPrep({ buf: await blob.arrayBuffer(), a, len: b - a, fps, w: Math.round(MW * k), h: Math.round(sh * k), crop: { x: c.x, y: c.y, w: c.w, h: c.h } });
+      const r = await callR('bvPrep', { a, len: b - a, fps, w: Math.round(MW * k), h: Math.round(sh * k), crop: { x: c.x, y: c.y, w: c.w, h: c.h } });
       if (r && r.ok && r.n) { exp = { a, fps, n: r.n, idx: -1, bmp: null, next: null }; return true; }
       console.warn('band video prep', r && r.msg);
     } catch (e) { console.warn('band video prep', e); }
@@ -131,17 +206,18 @@
     exp = null; try { const R = window.tfShell && window.tfShell.render; R && R.bvDone && R.bvDone(); } catch (e) {}
   }
   const exportingNow = () => { try { return !!exporting; } catch (e) { return false; } };
-  window.tfBandVideo = { on, draw, seek, prep, frame, done, timeAt, textFor, setText, get video() { return vid; } };
+  window.tfBandVideo = { on, draw, seek, prep, frame, done, timeAt, textFor, setText, audioMix, speakAt, loadAudio, get video() { return vid; } };
 
   async function setBlob(b, keepSettings) {
     if (vid) { try { vid.pause(); URL.revokeObjectURL(vid.src); } catch (e) {} }
     vid = null; blob = null;
+    aud = null;
     if (!b) { await IDB.set(KEY, null); redraw(); return false; }
     const v = await blobVid(b); if (!v) { say('ভিডিওটি খোলা যায়নি', 'bad'); return false; }
     v.loop = false; v.muted = true; v.addEventListener('seeked', redraw);
     vid = v; blob = b;
-    if (!keepSettings) { const s = S(); s.on = true; s.s = 0; s.e = 0; s.cx = null; s.cy = null; s.cw = 0; if (s.txt == null) s.txt = true; }
-    await IDB.set(KEY, b); persist(); redraw(); return true;
+    if (!keepSettings) { const s = S(); s.on = true; s.s = 0; s.e = 0; s.cx = null; s.cy = null; s.cw = 0; if (s.txt == null) s.txt = true; if (s.vol == null) s.vol = 1; }
+    aud = null; await IDB.set(KEY, b); persist(); redraw(); audSoon(); return true;
   }
   window.tfBandVideo.set = setBlob;
   (async () => { try { const b = await IDB.get(KEY); if (b) await setBlob(b, true); } catch (e) {} })();
@@ -154,7 +230,7 @@
     '.tfBV .row label{display:flex;gap:6px;align-items:center;font-size:13px}',
     '.tfBV input[type=range]{flex:1;min-width:160px;accent-color:#E5391B}',
     '.tfBV .t{font-variant-numeric:tabular-nums;min-width:64px;text-align:right;color:#C9CED8;font-size:12.5px}',
-    '.tfBV .k{color:#8A92A3;font-size:12px;width:62px}',
+    '.tfBV .k{color:#8A92A3;font-size:12px;width:62px}.tfBV .snd .k{width:150px}',
     '.tfBV .tx input[type=text],.tfBV .tx textarea{flex:1;min-width:0;border-radius:8px;border:1px solid #323845;background:#0C0E12;color:#E9ECF2;font:inherit;font-size:13.5px;padding:7px 10px;outline:none}.tfBV .tx textarea{resize:vertical}.tfBV .tx input:focus,.tfBV .tx textarea:focus{border-color:#E5391B}.tfBV select{height:32px;border-radius:8px;border:1px solid #323845;background:#0C0E12;color:#E9ECF2;font:inherit;font-size:12.5px;max-width:60%}.tfBV .tx .k{width:78px}',
     '.tfBV .empty{padding:40px 10px;text-align:center;color:#8A92A3;border:1px dashed #323845;border-radius:12px}'
   ].join(''); D.head.appendChild(css);
@@ -166,7 +242,7 @@
     D.body.appendChild(ov);
     const bd = ov.querySelector('.bd');
     let raf = 0, loopPlay = false;
-    const close = () => { cancelAnimationFrame(raf); loopPlay = false; if (vid) { try { vid.pause(); } catch (e) {} } ov.remove(); D.removeEventListener('keydown', k, true); redraw(); };
+    const close = () => { cancelAnimationFrame(raf); loopPlay = false; if (vid) { try { vid.pause(); } catch (e) {} } audSoon(); ov.remove(); D.removeEventListener('keydown', k, true); redraw(); };
     const k = (e) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); close(); } };
     D.addEventListener('keydown', k, true);
     ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(); });
@@ -185,7 +261,12 @@
         '<div class="pv"><canvas width="960" height="540"></canvas></div>' +
         '<div class="row"><span class="k">শুরু</span><input type="range" data-k="s" min="0" step="0.1"><span class="t" data-t="s"></span></div>' +
         '<div class="row"><span class="k">শেষ</span><input type="range" data-k="e" min="0" step="0.1"><span class="t" data-t="e"></span></div>' +
+        '<div class="row"><span class="k"></span><canvas class="sp" width="900" height="34" style="flex:1;min-width:160px;height:34px;border-radius:6px;background:#0C0E12;cursor:default"></canvas><span class="t" data-t="sp">বক্তার কথা</span></div>' +
         '<div class="row"><span class="k">বড়-ছোট</span><input type="range" data-k="z" min="0" max="100" step="1"><span class="t" data-t="z"></span></div>' +
+        '<div class="snd"><div class="row" style="margin-top:14px"><b style="font-size:14px">শব্দ</b></div>' +
+        '<div class="row"><span class="k">ভিডিওর শব্দ</span><input type="range" data-k="vol" min="0" max="200" step="5"><span class="t" data-t="vol"></span></div>' +
+        '<div class="row"><span class="k">বক্তা বললে মিউজিক</span><input type="range" data-k="dm" min="0" max="100" step="5"><span class="t" data-t="dm"></span></div>' +
+        '<div class="row"><span class="k">বক্তা বললে আমার ভয়েস</span><input type="range" data-k="dv" min="0" max="100" step="5"><span class="t" data-t="dv"></span></div></div>' +
         '<div class="row"><button class="s" data-a="play">▶ চালিয়ে দেখুন</button><button class="s" data-a="mid">মাঝখানে আনুন</button><button class="s" data-a="full">পুরোটা</button>' +
         '<label><input type="checkbox" data-k="txt"> ভিডিওর উপর মূল কথা</label><label><input type="checkbox" data-k="on"> চালু</label></div>' +
         '<div class="tx"><div class="row" style="margin-top:16px"><b style="font-size:14px;flex:1">লেখা — নিজের মতো বসান</b><select data-k="sc"></select></div>' +
@@ -207,12 +288,35 @@
       rs.oninput = () => { s.s = +rs.value; if (+re.value - s.s < .3) { re.value = Math.min(d, s.s + .3); s.e = +re.value; } loopPlay = false; vid.pause(); setT(s.s); lab(); };
       re.oninput = () => { s.e = +re.value; if (s.e - +rs.value < .3) { rs.value = Math.max(0, s.e - .3); s.s = +rs.value; } loopPlay = false; vid.pause(); setT(Math.max(0, s.e - .05)); lab(); };
       rz.oninput = () => { const c = crop(), cx = c.x + c.w / 2, cy = c.y + c.h / 2; s.cw = .12 + (c.wMax - .12) * (+rz.value / 100); const n = crop(); s.cx = cx - n.w / 2; s.cy = cy - n.h / 2; lab(); };
+      // sound
+      const rv = bd.querySelector('[data-k=vol]'), rm = bd.querySelector('[data-k=dm]'), rvv = bd.querySelector('[data-k=dv]');
+      const slab = () => { bd.querySelector('[data-t=vol]').textContent = vol() <= 0 ? 'বন্ধ' : bn(Math.round(vol() * 100)) + '%'; bd.querySelector('[data-t=dm]').textContent = bn(Math.round(duckM() * 100)) + '%'; bd.querySelector('[data-t=dv]').textContent = bn(Math.round(duckV() * 100)) + '%'; };
+      rv.value = Math.round(vol() * 100); rm.value = Math.round(duckM() * 100); rvv.value = Math.round(duckV() * 100);
+      rv.oninput = () => { s.vol = +rv.value / 100; slab(); if (vid._g) vid._g.gain.value = s.vol; vid.muted = s.vol <= 0; };
+      rm.oninput = () => { s.dm = +rm.value / 100; slab(); };
+      rvv.oninput = () => { s.dv = +rvv.value / 100; slab(); };
+      [rv, rm, rvv].forEach((x) => x.addEventListener('change', persist));
+      slab();
+      // where the speaker talks in the chosen part (green), loaded in the background
+      const spc = bd.querySelector('canvas.sp'), spg = spc.getContext('2d');
+      const spDraw = () => {
+        const W3 = spc.width, H3 = spc.height; spg.clearRect(0, 0, W3, H3);
+        const A = aud, lbl = bd.querySelector('[data-t=sp]');
+        if (!A || !A.act) { spg.fillStyle = '#5A6273'; spg.font = '600 15px sans-serif'; spg.fillText(A && A.none ? 'এই ভিডিওতে কোনো শব্দ নেই' : 'শব্দ দেখা হচ্ছে…', 10, 22); if (lbl) lbl.textContent = ''; return; }
+        const n = A.act.length; let max = 0; for (const x of A.act) if (x > max) max = x;
+        for (let i = 0; i < n; i++) { const x = i / n * W3, w = Math.max(1, W3 / n), h = Math.max(2, (A.act[i] / (max || 1)) * (H3 - 6)); spg.fillStyle = A.act[i] > A.thr ? '#2FBF71' : '#3A4150'; spg.fillRect(x, (H3 - h) / 2, w, h); }
+        if (vid && !vid.paused) { const p = (vid.currentTime - A.a) / Math.max(.1, A.len); spg.fillStyle = '#E5391B'; spg.fillRect(p * W3 - 1, 0, 2, H3); }
+        if (lbl) lbl.textContent = 'বক্তার কথা';
+      };
+      const audAgain = () => { audSoon(); };
+      rs.addEventListener('change', audAgain); re.addEventListener('change', audAgain);
+      loadAudio().then(() => { if (D.body.contains(spc)) spDraw(); });
       bd.querySelector('[data-k=txt]').onchange = (e) => { s.txt = e.target.checked; };
       bd.querySelector('[data-k=on]').onchange = (e) => { s.on = e.target.checked; };
       bd.querySelector('[data-a=mid]').onclick = () => { const c = crop(); s.cx = (1 - c.w) / 2; s.cy = (1 - c.h) / 2; };
       bd.querySelector('[data-a=full]').onclick = () => { s.cw = 0; s.cx = null; s.cy = null; rz.value = 100; lab(); };
       const pb = bd.querySelector('[data-a=play]');
-      pb.onclick = () => { loopPlay = !loopPlay; if (loopPlay) { const [a] = range(); setT(a); vid.play().catch(() => {}); pb.textContent = '⏸ থামান'; } else { vid.pause(); pb.textContent = '▶ চালিয়ে দেখুন'; } };
+      pb.onclick = () => { loopPlay = !loopPlay; if (loopPlay) { const [a] = range(); setT(a); previewSound(); vid.play().catch(() => {}); pb.textContent = '⏸ থামান'; } else { vid.pause(); pb.textContent = '▶ চালিয়ে দেখুন'; } };
       bd.querySelector('[data-a=up]').onclick = async () => { const f = await pick(); if (f) { loopPlay = false; if (await setBlob(f)) { say('✔ ভিডিও বদলানো হয়েছে', 'ok'); paint(); } } };
       bd.querySelector('[data-a=del]').onclick = async () => { loopPlay = false; await setBlob(null); s.on = false; persist(); say('ভিডিও সরানো হয়েছে — আবার ছবি দেখাবে', 'ok'); paint(); };
       bd.querySelector('[data-a=ok]').onclick = () => { persist(); close(); say('✔ মাঝখানের ভিডিও ঠিক করা হয়েছে', 'ok'); };
@@ -231,6 +335,7 @@
       cv2.addEventListener('mousemove', mv); window.addEventListener('mouseup', up, { once: false });
       const tick = () => {
         if (!D.body.contains(cv2)) { window.removeEventListener('mouseup', up); return; }
+        spDraw();
         if (loopPlay) { const [a, b] = range(); if (vid.currentTime >= b - .03 || vid.currentTime < a - .2) { try { vid.currentTime = a; } catch (e) {} } if (vid.paused) vid.play().catch(() => {}); }
         const W2 = cv2.width, H2 = cv2.height, c = crop();
         g.drawImage(vid, 0, 0, W2, H2);

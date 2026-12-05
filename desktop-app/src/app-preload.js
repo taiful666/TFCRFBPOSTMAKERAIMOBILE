@@ -54,6 +54,7 @@ contextBridge.exposeInMainWorld('tfShell', {
     thumb: (videoPath, buf) => ipcRenderer.invoke('render:thumb', String(videoPath || ''), buf),
     bvPrep: (o) => ipcRenderer.invoke('bandvid:prep', o),
     bvFrame: (i) => ipcRenderer.invoke('bandvid:frame', i),
+    bvAudio: (o) => ipcRenderer.invoke('bandvid:audio', o),
     bvDone: () => ipcRenderer.invoke('bandvid:done')
   },
   exp: {

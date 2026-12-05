@@ -85,7 +85,8 @@
 
   /* ---------- 3) whole sentences for the on-screen text ---------- */
   function capList(sc) {
-    const src = String(sc.text || '');
+    let own = null; try { own = window.tfBandVideo ? window.tfBandVideo.textFor(sc, 'bot') : null; } catch (e) {}
+    const src = String(own != null ? own : (sc.text || ''));
     if (sc._capSrc === src && sc._caps) return sc._caps;
     const MAX = 150, out = [];
     const byWords = (s) => { const ws = s.split(' '), n = Math.ceil(s.length / MAX), per = Math.ceil(ws.length / n); for (let i = 0; i < ws.length; i += per) out.push(ws.slice(i, i + per).join(' ')); };
@@ -188,7 +189,8 @@
 
   /* ---------- 5) vertical / square page ---------- */
   const V15 = () => (window.tfV15 && settings.vPro !== false && !LIVE) ? window.tfV15 : null;
-  const headOf = (sc) => V15() ? V15().headText(sc) : LIVE ? sc.text : (sc.special ? (settings.brand || '') : (sc.isChapter ? sc.chapterTitle : (sc.chapterTitle || PL(sc).head || scHead(sc))));
+  const ownTop = (sc) => { try { return window.tfBandVideo ? window.tfBandVideo.textFor(sc, 'top') : null; } catch (e) { return null; } };
+  const headOf = (sc) => (!LIVE && ownTop(sc) != null) ? ownTop(sc) : V15() ? V15().headText(sc) : LIVE ? sc.text : (sc.special ? (settings.brand || '') : (sc.isChapter ? sc.chapterTitle : (sc.chapterTitle || PL(sc).head || scHead(sc))));
   function headStart(sc, head) {
     if (sc._hh === head && sc._hs != null) return sc._hs;
     const i = scenes.indexOf(sc); let s = sc.start || 0;
@@ -218,7 +220,8 @@
       const bar = E(lt / .5); if (bar < 1) rect(44, y0 - size * .95 - 14, (MW - 88) * bar, 4, C.red);
       lines.forEach((l, i) => animLine(l, 44, y0 + i * size * 1.22, size, '#fff', 'left', 700, LIVE ? 1 : E((lt - .08 - i * .14) / .42), v));
     }
-    let bandOk = false; try { bandOk = !!(V15() && V15().band(sc, T, t, top, MW, sh)); } catch (e) { console.warn('v15 band', e); }
+    let bandOk = false; try { bandOk = !!(window.tfBandVideo && window.tfBandVideo.draw(sc, T, t, top, MW, sh)); } catch (e) { console.warn('band video', e); }
+    if (!bandOk) try { bandOk = !!(V15() && V15().band(sc, T, t, top, MW, sh)); } catch (e) { console.warn('v15 band', e); }
     if (!bandOk) ctx.drawImage(sceneCv, 0, top, MW, sh); rect(0, top, MW * (total ? T / total : 0), 7, C.red); line(0, top + sh, MW, top + sh, C.ink, 4);
     const tkH = MH > 1500 ? 78 : 60; const tkY = MH > 1500 ? MH - 250 : MH - tkH;
     if (settings.ticker) drawTicker(0, tkY, MW, tkH, LIVE ? performance.now() / 1000 : T);

@@ -1,0 +1,281 @@
+/* Video in the middle (desktop version only, shorts / vertical sizes).
+   One video clip can be put in the picture band in the middle, in place of the photos.
+   The header (headline), the text below, the breaking-news strip and the buttons stay as they are.
+   - "মাঝখানে ভিডিও" button on the preview (and in the picture library) opens the editor
+   - time: choose where the clip starts and ends (it loops if the news is longer)
+   - picture: move / resize a frame over the video to show only that part (top, bottom, any side)
+   - the clip is kept between sessions (same place as the pictures) */
+(function () {
+  if (window.__tfBandVid) return; window.__tfBandVid = 1;
+  const D = document;
+  const bn = (x) => String(x).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[d]);
+  const say = (m, type) => { try { if (typeof toast === 'function') toast(m, type); } catch (e) {} };
+  const mmss = (x) => { x = Math.max(0, x || 0); const m = Math.floor(x / 60), s = x - m * 60; return bn(m) + ':' + bn(s.toFixed(1).padStart(4, '0')); };
+  const KEY = 'tfBandVideo';
+  const isPlaying = () => { try { return !!playing; } catch (e) { return false; } };
+  const redraw = () => { try { dirty = true; } catch (e) {} };
+  const persist = () => { try { save(); } catch (e) {} };
+  const BA = 16 / 9; // shape of the picture band (1920 × 1080 scaled into the page width)
+
+  let vid = null, blob = null;
+  const S = () => { if (!settings.bandVid || typeof settings.bandVid !== 'object') settings.bandVid = {}; return settings.bandVid; };
+  const dur = () => (vid && isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 0);
+  function range() { const s = S(), d = dur(); let a = Math.max(0, Math.min(+s.s || 0, Math.max(0, d - .3))), b = +s.e > 0 ? Math.min(+s.e, d) : d; if (b - a < .3) b = Math.min(d, a + .3); return [a, b]; }
+  const timeAt = (T) => { const [a, b] = range(); const len = Math.max(.1, b - a); return a + (((T || 0) % len) + len) % len; };
+  // crop frame (fractions of the video): x, y, w — the height follows the band's shape
+  function crop() {
+    const s = S(), vw = vid.videoWidth || 16, vh = vid.videoHeight || 9;
+    const wMax = Math.min(1, (vh * BA) / vw);                    // widest 16:9 frame that fits
+    let w = Math.max(.12, Math.min(wMax, s.cw > 0 ? s.cw : wMax));
+    const h = (w * vw / BA) / vh;
+    let x = s.cx != null ? +s.cx : (1 - w) / 2, y = s.cy != null ? +s.cy : (1 - h) / 2;
+    x = Math.max(0, Math.min(1 - w, x)); y = Math.max(0, Math.min(1 - h, y));
+    return { x, y, w, h, wMax };
+  }
+  // own texts: top headline, words on the video, text below (per scene; empty box = automatic)
+  const keyOf = (sc) => String(sc.isChapter ? ('#' + (sc.chapterTitle || '')) : (sc.raw || sc.text || '')).slice(0, 300);
+  function textFor(sc, k) { const m = S().tx, o = m && sc && m[keyOf(sc)]; return o && o[k] != null && o[k] !== undefined ? o[k] : null; }
+  function setText(sc, k, v) { const s = S(); if (!s.tx || typeof s.tx !== 'object') s.tx = {}; const key = keyOf(sc); const o = s.tx[key] || (s.tx[key] = {}); if (v == null) delete o[k]; else o[k] = v; if (!Object.keys(o).length) delete s.tx[key]; sc._caps = null; sc._capSrc = null; redraw(); }
+  const on = () => !!(vid && S().on !== false && dur() > 0 && typeof LIVE !== 'undefined' && !LIVE);
+
+  // keep the clip in step with the preview
+  let lastSeek = 0;
+  function sync(T) {
+    const tgt = timeAt(T), now = performance.now();
+    if (isPlaying()) {
+      // the clip plays by itself; it is only pulled back in step when it is clearly off (never every frame, so it never stutters)
+      if (vid.playbackRate !== 1) vid.playbackRate = 1;
+      if (vid.paused) { if (Math.abs(vid.currentTime - tgt) > .2) { try { vid.currentTime = tgt; } catch (e) {} lastSeek = now; } vid.play().catch(() => {}); return; }
+      if (!vid.seeking && vid.readyState >= 3 && now - lastSeek > 1500 && Math.abs(vid.currentTime - tgt) > .6) { try { vid.currentTime = tgt; } catch (e) {} lastSeek = now; }
+    } else {
+      if (!vid.paused) vid.pause();
+      if (Math.abs(vid.currentTime - tgt) > .04 && !vid.seeking) { try { vid.currentTime = tgt; } catch (e) {} }
+    }
+  }
+  // exact frame for the file export (called before each frame is drawn)
+  // For the file: the clip moves forward frame by frame by playing (fast: no re-decoding from the last key frame);
+  // only a jump (start of the loop) uses a real seek.
+  function seek(T, fps) {
+    if (!on()) return Promise.resolve();
+    const tgt = timeAt(T), ct = vid.currentTime || 0, half = .5 / (fps || 30);
+    if (ct >= tgt - half && ct <= tgt + half * 2.2 && vid.readyState >= 2) { if (!vid.paused) vid.pause(); return Promise.resolve(); }
+    if (tgt > ct && tgt - ct < .6 && typeof vid.requestVideoFrameCallback === 'function' && vid.readyState >= 2) {
+      return new Promise((r) => {
+        let done = false; const fin = () => { if (done) return; done = true; try { vid.pause(); } catch (e) {} r(); };
+        // wait for the frame: the frame callback when the window shows it, a light time check otherwise (works minimised too)
+        const cb = (now, md) => { if (done) return; if ((md && md.mediaTime || vid.currentTime) >= tgt - half) fin(); else vid.requestVideoFrameCallback(cb); };
+        const poll = () => { if (done) return; if (vid.currentTime >= tgt - half) fin(); else setTimeout(poll, 4); };
+        vid.requestVideoFrameCallback(cb); vid.playbackRate = 1; vid.play().then(poll, fin); setTimeout(fin, 1200);
+      });
+    }
+    try { vid.pause(); } catch (e) {}
+    return new Promise((r) => {
+      if (Math.abs((vid.currentTime || 0) - tgt) < .012 && vid.readyState >= 2) return r();
+      let done = false; const end = () => { if (done) return; done = true; vid.removeEventListener('seeked', end); r(); };
+      vid.addEventListener('seeked', end); setTimeout(end, 900); try { vid.currentTime = tgt; } catch (e) { end(); }
+    });
+  }
+  function draw(sc, T, t, top, MW, sh) {
+    if (!on()) return false;
+    if (!sc || sc.special) { if (!vid.paused && !exportingNow()) vid.pause(); return false; }
+    if (!exportingNow()) sync(T);
+    const c = crop(), vw = vid.videoWidth, vh = vid.videoHeight;
+    ctx.save(); ctx.beginPath(); ctx.rect(0, top, MW, sh); ctx.clip();
+    ctx.fillStyle = '#0B0E18'; ctx.fillRect(0, top, MW, sh);
+    try { if (exp && exp.bmp && exportingNow()) ctx.drawImage(exp.bmp, 0, top, MW, sh); else ctx.drawImage(vid, c.x * vw, c.y * vh, c.w * vw, c.h * vh, 0, top, MW, sh); } catch (e) {}
+    // the key words of this news on the clip (can be switched off)
+    if ((S().txt !== false || textFor(sc, 'mid')) && (!sc.isChapter || textFor(sc, 'mid')) && window.tfV15) {
+      try {
+        const V = window.tfV15, head = V.headText(sc), own = textFor(sc, 'mid'), ph = own != null ? String(own).trim() : V.keyPhrase(sc, [head, String(sc.chapterTitle || ''), 'এই মুহূর্তের প্রধান শিরোনাম']);
+        if (ph) {
+          const g = ctx.createLinearGradient(0, top + sh * .55, 0, top + sh); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.6)'); ctx.fillStyle = g; ctx.fillRect(0, top + sh * .55, MW, sh * .45);
+          const p = eo(prog(t, .4, .5)); if (p > 0) {
+            let fs = 58, L = wrapLines(ph, MW - 140, fs, 700); while (L.length > 2 && fs > 34) { fs -= 4; L = wrapLines(ph, MW - 140, fs, 700); } L = L.slice(0, 2);
+            const w = Math.max(...L.map((l) => tw(l, fs, 700))), lh = fs * 1.22, bh = L.length * lh + 34, by = top + sh - 40 - bh, bw = w + 64;
+            ctx.save(); ctx.beginPath(); ctx.rect(36, by - 10, (bw + 20) * p, bh + 20); ctx.clip();
+            ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 26; rr(36, by, bw, bh, 10, 'rgba(255,255,255,.97)'); ctx.shadowBlur = 0;
+            rect(36, by, 12, bh, C.red); L.forEach((l, i) => text(l, 36 + 36, by + 17 + i * lh + fs * .95, fs, '#111318', 'left', 700)); ctx.restore();
+          }
+        }
+      } catch (e) {}
+    }
+    ctx.restore();
+    return true;
+  }
+  /* ---------- file export: ready-made frames from FFmpeg (fast, steady); seeking is only the fallback ---------- */
+  let exp = null;
+  async function prep(fps, canvasW) {
+    exp = null;
+    const R = window.tfShell && window.tfShell.render; if (!on() || !R || !R.bvPrep || !blob) return false;
+    try {
+      const [a, b] = range(), c = crop(), MW = ASPECTS[settings.aspect][0], sh = Math.round(1080 * MW / 1920), k = (canvasW || MW) / MW;
+      const r = await R.bvPrep({ buf: await blob.arrayBuffer(), a, len: b - a, fps, w: Math.round(MW * k), h: Math.round(sh * k), crop: { x: c.x, y: c.y, w: c.w, h: c.h } });
+      if (r && r.ok && r.n) { exp = { a, fps, n: r.n, idx: -1, bmp: null, next: null }; return true; }
+      console.warn('band video prep', r && r.msg);
+    } catch (e) { console.warn('band video prep', e); }
+    return false;
+  }
+  const getBmp = async (i) => { const R = window.tfShell.render; const buf = await R.bvFrame(i); return buf ? await createImageBitmap(new Blob([buf], { type: 'image/jpeg' })) : null; };
+  async function frame(T, fps) {
+    if (!exp) return seek(T, fps);
+    const i = Math.max(0, Math.round((timeAt(T) - exp.a) * exp.fps)) % exp.n;
+    if (i === exp.idx && exp.bmp) return;
+    let bmp = null;
+    if (exp.next && exp.next.i === i) bmp = await exp.next.p; else bmp = await getBmp(i);
+    if (exp.bmp && exp.bmp !== bmp) { try { exp.bmp.close(); } catch (e) {} }
+    exp.bmp = bmp; exp.idx = i;
+    const j = (i + 1) % exp.n; exp.next = { i: j, p: getBmp(j).catch(() => null) };   // the next picture is read while this frame is drawn
+  }
+  function done() {
+    if (exp) { try { exp.bmp && exp.bmp.close(); } catch (e) {} if (exp.next) exp.next.p.then((b) => { try { b && b.close(); } catch (e) {} }); }
+    exp = null; try { const R = window.tfShell && window.tfShell.render; R && R.bvDone && R.bvDone(); } catch (e) {}
+  }
+  const exportingNow = () => { try { return !!exporting; } catch (e) { return false; } };
+  window.tfBandVideo = { on, draw, seek, prep, frame, done, timeAt, textFor, setText, get video() { return vid; } };
+
+  async function setBlob(b, keepSettings) {
+    if (vid) { try { vid.pause(); URL.revokeObjectURL(vid.src); } catch (e) {} }
+    vid = null; blob = null;
+    if (!b) { await IDB.set(KEY, null); redraw(); return false; }
+    const v = await blobVid(b); if (!v) { say('ভিডিওটি খোলা যায়নি', 'bad'); return false; }
+    v.loop = false; v.muted = true; v.addEventListener('seeked', redraw);
+    vid = v; blob = b;
+    if (!keepSettings) { const s = S(); s.on = true; s.s = 0; s.e = 0; s.cx = null; s.cy = null; s.cw = 0; if (s.txt == null) s.txt = true; }
+    await IDB.set(KEY, b); persist(); redraw(); return true;
+  }
+  window.tfBandVideo.set = setBlob;
+  (async () => { try { const b = await IDB.get(KEY); if (b) await setBlob(b, true); } catch (e) {} })();
+
+  /* ---------- the editor ---------- */
+  const css = D.createElement('style'); css.textContent = [
+    '.tfBV .pv{position:relative;background:#0C0E12;border-radius:10px;overflow:hidden;user-select:none}',
+    '.tfBV canvas{display:block;width:100%;cursor:move}',
+    '.tfBV .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}',
+    '.tfBV .row label{display:flex;gap:6px;align-items:center;font-size:13px}',
+    '.tfBV input[type=range]{flex:1;min-width:160px;accent-color:#E5391B}',
+    '.tfBV .t{font-variant-numeric:tabular-nums;min-width:64px;text-align:right;color:#C9CED8;font-size:12.5px}',
+    '.tfBV .k{color:#8A92A3;font-size:12px;width:62px}',
+    '.tfBV .tx input[type=text],.tfBV .tx textarea{flex:1;min-width:0;border-radius:8px;border:1px solid #323845;background:#0C0E12;color:#E9ECF2;font:inherit;font-size:13.5px;padding:7px 10px;outline:none}.tfBV .tx textarea{resize:vertical}.tfBV .tx input:focus,.tfBV .tx textarea:focus{border-color:#E5391B}.tfBV select{height:32px;border-radius:8px;border:1px solid #323845;background:#0C0E12;color:#E9ECF2;font:inherit;font-size:12.5px;max-width:60%}.tfBV .tx .k{width:78px}',
+    '.tfBV .empty{padding:40px 10px;text-align:center;color:#8A92A3;border:1px dashed #323845;border-radius:12px}'
+  ].join(''); D.head.appendChild(css);
+
+  function editor() {
+    const old = D.getElementById('tfBVDlg'); if (old) old.remove();
+    const ov = D.createElement('div'); ov.id = 'tfBVDlg'; ov.className = 'tfDlg tfBV';
+    ov.innerHTML = '<div class="bx" role="dialog" aria-label="মাঝখানে ভিডিও"><div class="hd"><b>মাঝখানে ভিডিও (ছবির বদলে)</b><button class="x" data-a="close" aria-label="বন্ধ">×</button></div><div class="bd"></div></div>';
+    D.body.appendChild(ov);
+    const bd = ov.querySelector('.bd');
+    let raf = 0, loopPlay = false;
+    const close = () => { cancelAnimationFrame(raf); loopPlay = false; if (vid) { try { vid.pause(); } catch (e) {} } ov.remove(); D.removeEventListener('keydown', k, true); redraw(); };
+    const k = (e) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); close(); } };
+    D.addEventListener('keydown', k, true);
+    ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(); });
+    ov.querySelector('[data-a=close]').onclick = close;
+    const pick = () => new Promise((res) => { const i = D.createElement('input'); i.type = 'file'; i.accept = 'video/*,.mp4,.mov,.webm,.m4v'; i.style.display = 'none'; i.onchange = () => { res(i.files[0] || null); i.remove(); }; D.body.appendChild(i); i.click(); });
+
+    function paint() {
+      cancelAnimationFrame(raf);
+      if (!vid) {
+        bd.innerHTML = '<div class="empty">এখনো কোনো ভিডিও নেই।<br>ভিডিও দিলে শর্টস ভিডিওর মাঝখানের ছবির জায়গায় এটা চলবে, বাকি সব আগের মতো থাকবে।<div class="row" style="justify-content:center"><button class="s p" data-a="up">🎬 ভিডিও দিন</button></div></div>';
+        bd.querySelector('[data-a=up]').onclick = async () => { const f = await pick(); if (f) { say('ভিডিও খোলা হচ্ছে…', 'info'); if (await setBlob(f)) { say('✔ ভিডিও যোগ হয়েছে', 'ok'); paint(); } } };
+        return;
+      }
+      const s = S(), d = dur();
+      bd.innerHTML =
+        '<div class="pv"><canvas width="960" height="540"></canvas></div>' +
+        '<div class="row"><span class="k">শুরু</span><input type="range" data-k="s" min="0" step="0.1"><span class="t" data-t="s"></span></div>' +
+        '<div class="row"><span class="k">শেষ</span><input type="range" data-k="e" min="0" step="0.1"><span class="t" data-t="e"></span></div>' +
+        '<div class="row"><span class="k">বড়-ছোট</span><input type="range" data-k="z" min="0" max="100" step="1"><span class="t" data-t="z"></span></div>' +
+        '<div class="row"><button class="s" data-a="play">▶ চালিয়ে দেখুন</button><button class="s" data-a="mid">মাঝখানে আনুন</button><button class="s" data-a="full">পুরোটা</button>' +
+        '<label><input type="checkbox" data-k="txt"> ভিডিওর উপর মূল কথা</label><label><input type="checkbox" data-k="on"> চালু</label></div>' +
+        '<div class="tx"><div class="row" style="margin-top:16px"><b style="font-size:14px;flex:1">লেখা — নিজের মতো বসান</b><select data-k="sc"></select></div>' +
+        '<div class="row"><span class="k">উপরে</span><input type="text" data-x="top" placeholder=""></div>' +
+        '<div class="row"><span class="k">ভিডিওর উপর</span><input type="text" data-x="mid" placeholder=""></div>' +
+        '<div class="row"><span class="k">নিচে</span><textarea data-x="bot" rows="2"></textarea></div>' +
+        '<div class="row"><button class="s" data-a="auto">এই দৃশ্যের লেখা আগের মতো (অটো)</button><span style="color:#8A92A3;font-size:12px">ফাঁকা রাখলে অটো লেখা আসে · ভিডিওর উপর কিছু না চাইলে "-" লিখুন</span></div></div>' +
+        '<div class="row" style="justify-content:space-between;margin-top:14px"><div style="display:flex;gap:8px"><button class="s" data-a="up">ভিডিও বদলান</button><button class="s" data-a="del">ভিডিও সরান</button></div><button class="s p" data-a="ok">ঠিক আছে</button></div>';
+      const cv2 = bd.querySelector('canvas'), g = cv2.getContext('2d');
+      const vw = vid.videoWidth || 16, vh = vid.videoHeight || 9;
+      cv2.height = Math.round(cv2.width * vh / vw);
+      const rs = bd.querySelector('[data-k=s]'), re = bd.querySelector('[data-k=e]'), rz = bd.querySelector('[data-k=z]');
+      rs.max = re.max = d.toFixed(1);
+      const [a0, b0] = range(); rs.value = a0; re.value = b0;
+      const c0 = crop(); rz.value = Math.round(((c0.w - .12) / Math.max(.001, c0.wMax - .12)) * 100);
+      bd.querySelector('[data-k=txt]').checked = s.txt !== false; bd.querySelector('[data-k=on]').checked = s.on !== false;
+      const lab = () => { const [a, b] = range(); bd.querySelector('[data-t=s]').textContent = mmss(a); bd.querySelector('[data-t=e]').textContent = mmss(b) + ' (' + mmss(b - a) + ')'; bd.querySelector('[data-t=z]').textContent = bn(Math.round(100 / (crop().w / crop().wMax))) + '%'; };
+      const setT = (x) => { if (!vid.seeking) { try { vid.currentTime = x; } catch (e) {} } };
+      rs.oninput = () => { s.s = +rs.value; if (+re.value - s.s < .3) { re.value = Math.min(d, s.s + .3); s.e = +re.value; } loopPlay = false; vid.pause(); setT(s.s); lab(); };
+      re.oninput = () => { s.e = +re.value; if (s.e - +rs.value < .3) { rs.value = Math.max(0, s.e - .3); s.s = +rs.value; } loopPlay = false; vid.pause(); setT(Math.max(0, s.e - .05)); lab(); };
+      rz.oninput = () => { const c = crop(), cx = c.x + c.w / 2, cy = c.y + c.h / 2; s.cw = .12 + (c.wMax - .12) * (+rz.value / 100); const n = crop(); s.cx = cx - n.w / 2; s.cy = cy - n.h / 2; lab(); };
+      bd.querySelector('[data-k=txt]').onchange = (e) => { s.txt = e.target.checked; };
+      bd.querySelector('[data-k=on]').onchange = (e) => { s.on = e.target.checked; };
+      bd.querySelector('[data-a=mid]').onclick = () => { const c = crop(); s.cx = (1 - c.w) / 2; s.cy = (1 - c.h) / 2; };
+      bd.querySelector('[data-a=full]').onclick = () => { s.cw = 0; s.cx = null; s.cy = null; rz.value = 100; lab(); };
+      const pb = bd.querySelector('[data-a=play]');
+      pb.onclick = () => { loopPlay = !loopPlay; if (loopPlay) { const [a] = range(); setT(a); vid.play().catch(() => {}); pb.textContent = '⏸ থামান'; } else { vid.pause(); pb.textContent = '▶ চালিয়ে দেখুন'; } };
+      bd.querySelector('[data-a=up]').onclick = async () => { const f = await pick(); if (f) { loopPlay = false; if (await setBlob(f)) { say('✔ ভিডিও বদলানো হয়েছে', 'ok'); paint(); } } };
+      bd.querySelector('[data-a=del]').onclick = async () => { loopPlay = false; await setBlob(null); s.on = false; persist(); say('ভিডিও সরানো হয়েছে — আবার ছবি দেখাবে', 'ok'); paint(); };
+      bd.querySelector('[data-a=ok]').onclick = () => { persist(); close(); say('✔ মাঝখানের ভিডিও ঠিক করা হয়েছে', 'ok'); };
+      // drag the frame to move it; drag its corner to make it bigger / smaller
+      let drag = null;
+      const pt = (e) => { const r = cv2.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; };
+      cv2.addEventListener('mousedown', (e) => { const p = pt(e), c = crop(); const corner = Math.abs(p.x - (c.x + c.w)) < .04 && Math.abs(p.y - (c.y + c.h)) < .06; drag = { p, c, corner }; e.preventDefault(); });
+      const mv = (e) => {
+        if (!drag) { const p = pt(e), c = crop(); cv2.style.cursor = Math.abs(p.x - (c.x + c.w)) < .04 && Math.abs(p.y - (c.y + c.h)) < .06 ? 'nwse-resize' : (p.x > c.x && p.x < c.x + c.w && p.y > c.y && p.y < c.y + c.h ? 'move' : 'crosshair'); return; }
+        const p = pt(e), dx = p.x - drag.p.x, dy = p.y - drag.p.y;
+        if (drag.corner) { s.cw = Math.max(.12, Math.min(drag.c.wMax, drag.c.w + Math.max(dx, dy * (drag.c.w / drag.c.h)))); s.cx = drag.c.x; s.cy = drag.c.y; rz.value = Math.round(((crop().w - .12) / Math.max(.001, drag.c.wMax - .12)) * 100); }
+        else { s.cx = drag.c.x + dx; s.cy = drag.c.y + dy; }
+        lab();
+      };
+      const up = () => { if (drag) { drag = null; persist(); redraw(); } };
+      cv2.addEventListener('mousemove', mv); window.addEventListener('mouseup', up, { once: false });
+      const tick = () => {
+        if (!D.body.contains(cv2)) { window.removeEventListener('mouseup', up); return; }
+        if (loopPlay) { const [a, b] = range(); if (vid.currentTime >= b - .03 || vid.currentTime < a - .2) { try { vid.currentTime = a; } catch (e) {} } if (vid.paused) vid.play().catch(() => {}); }
+        const W2 = cv2.width, H2 = cv2.height, c = crop();
+        g.drawImage(vid, 0, 0, W2, H2);
+        g.fillStyle = 'rgba(0,0,0,.62)';
+        g.fillRect(0, 0, W2, c.y * H2); g.fillRect(0, (c.y + c.h) * H2, W2, H2 - (c.y + c.h) * H2);
+        g.fillRect(0, c.y * H2, c.x * W2, c.h * H2); g.fillRect((c.x + c.w) * W2, c.y * H2, W2 - (c.x + c.w) * W2, c.h * H2);
+        g.strokeStyle = '#E5391B'; g.lineWidth = 3; g.strokeRect(c.x * W2, c.y * H2, c.w * W2, c.h * H2);
+        g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 1;
+        for (let i = 1; i < 3; i++) { g.beginPath(); g.moveTo((c.x + c.w * i / 3) * W2, c.y * H2); g.lineTo((c.x + c.w * i / 3) * W2, (c.y + c.h) * H2); g.stroke(); g.beginPath(); g.moveTo(c.x * W2, (c.y + c.h * i / 3) * H2); g.lineTo((c.x + c.w) * W2, (c.y + c.h * i / 3) * H2); g.stroke(); }
+        g.fillStyle = '#fff'; g.fillRect((c.x + c.w) * W2 - 14, (c.y + c.h) * H2 - 14, 14, 14);
+        g.font = '600 15px sans-serif'; g.fillStyle = 'rgba(255,255,255,.9)'; g.fillText('লাল ফ্রেমের ভেতরের অংশ ভিডিওতে দেখাবে · টেনে সরান, কোণা টেনে বড়-ছোট করুন', 12, H2 - 12);
+        raf = requestAnimationFrame(tick);
+      };
+      // texts of one scene at a time; choosing a scene also shows it on the preview
+      const list = (typeof scenes !== 'undefined' ? scenes : []).filter((x) => !x.special);
+      const sel = bd.querySelector('[data-k=sc]');
+      const short = (x, n) => { x = String(x || '').replace(/[*#]/g, '').replace(/\s+/g, ' ').trim(); return x.length > n ? x.slice(0, n - 1) + '…' : x; };
+      sel.innerHTML = list.length ? list.map((x, i) => '<option value="' + i + '">' + bn(i + 1) + '. ' + (x.isChapter ? '▣ ' : '') + short(x.isChapter ? x.chapterTitle : x.text, 46).replace(/</g, '&lt;') + '</option>').join('') : '<option>আগে দৃশ্য বানান</option>';
+      let cur = 0; try { const i = list.findIndex((x) => T >= x.start && T < x.start + x.dur); if (i >= 0) cur = i; } catch (e) {} sel.value = cur;
+      const fTop = bd.querySelector('[data-x=top]'), fMid = bd.querySelector('[data-x=mid]'), fBot = bd.querySelector('[data-x=bot]');
+      const auto = (x, k) => { try { const V = window.tfV15; if (k === 'top') return V ? V.headText(x) : (x.chapterTitle || ''); if (k === 'mid') return V && !x.isChapter ? V.keyPhrase(x, [V.headText(x), String(x.chapterTitle || ''), 'এই মুহূর্তের প্রধান শিরোনাম']) : ''; return x.isChapter ? '' : String(x.text || '').replace(/[*#]/g, ''); } catch (e) { return ''; } };
+      const fill = () => { const x = list[cur]; if (!x) return; [['top', fTop], ['mid', fMid], ['bot', fBot]].forEach(([k, el]) => { const v = textFor(x, k); el.value = v == null ? '' : (v === '' ? '-' : v); el.placeholder = 'অটো: ' + short(auto(x, k), 70); }); fBot.disabled = !!x.isChapter; try { pause(); T = x.start + Math.min(x.dur * .6, 2.2); redraw(); } catch (e) {} };
+      sel.onchange = () => { cur = +sel.value || 0; fill(); };
+      [['top', fTop], ['mid', fMid], ['bot', fBot]].forEach(([k, el]) => { el.addEventListener('input', () => { const x = list[cur]; if (!x) return; const v = el.value.trim(); setText(x, k, v === '' ? null : (v === '-' ? '' : el.value)); }); el.addEventListener('change', persist); el.addEventListener('keydown', (e) => e.stopPropagation()); });
+      bd.querySelector('[data-a=auto]').onclick = () => { const x = list[cur]; if (!x) return; ['top', 'mid', 'bot'].forEach((k) => setText(x, k, null)); persist(); fill(); };
+      fill();
+      lab(); setT(range()[0]); tick();
+    }
+    paint();
+    return { ov, close };
+  }
+  window.tfBandVideoEditor = editor;
+
+  // the button: on the preview, next to "থাম্বনেইল" and "ছবি / ভিডিও", and under the picture library
+  function place() {
+    const box = D.getElementById('tfPvBtns');
+    if (box && !box.querySelector('[data-a=bv]')) {
+      const b = D.createElement('button'); b.type = 'button'; b.dataset.a = 'bv'; b.textContent = '🎬 মাঝখানে ভিডিও';
+      b.addEventListener('click', (e) => { e.stopPropagation(); editor(); }); box.appendChild(b);
+    }
+    const gal = D.getElementById('gallery');
+    if (gal && !D.getElementById('tfBVBtn')) {
+      const b = D.createElement('button'); b.type = 'button'; b.id = 'tfBVBtn'; b.className = 'ghost small'; b.textContent = '🎬 মাঝখানে ভিডিও দিন (ছবির বদলে)';
+      b.style.marginTop = '8px'; b.onclick = () => editor(); gal.parentNode.insertBefore(b, gal.nextSibling);
+    }
+  }
+  place(); setTimeout(place, 1500); setTimeout(place, 4000);
+})();

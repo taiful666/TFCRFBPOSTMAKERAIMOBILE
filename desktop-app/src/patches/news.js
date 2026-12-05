@@ -154,6 +154,9 @@
         const st = await R.start({ w: cv.width, h: cv.height, fps, wav, name: vName, meta: vMeta });
         if (!st || !st.ok) throw Object.assign(new Error((st && st.msg) || 'engine'), { engine: true });
         started = true;
+        // the video in the middle: FFmpeg prepares its frames once (cut, cropped, sized), so every frame is just a picture
+        const BV = window.tfBandVideo && window.tfBandVideo.on() ? window.tfBandVideo : null;
+        if (BV) { txt.textContent = 'মাঝখানের ভিডিও প্রস্তুত হচ্ছে…'; await BV.prep(fps, cv.width); }
         const t0 = performance.now(), pend = []; let chain = Promise.resolve();
         // video clips in the library: every frame shows the exact moment of the clip (seek, then draw again)
         const vids = GALLERY.filter((g) => g.kind === 'video' && g.img).map((g) => g.img), vStart = new Map(); let prevUsed = new Set();
@@ -166,6 +169,7 @@
         for (let f = 0; f < N; f++) {
           if (cancelled) throw Object.assign(new Error('cancel'), { cancelled: true });
           T = Math.min(f / fps, Math.max(0, total - .001)); resetEv(T);
+          if (BV) await BV.frame(T, fps);   // the video in the middle: its exact frame
           renderAt(T);
           if (vids.length) {
             const used = vids.filter((v) => v._used === FRAME);
@@ -205,6 +209,7 @@
         throw e;
       } finally {
         exporting = null; T = _T; dirty = true; ov.classList.add('hidden');
+        try { window.tfBandVideo && window.tfBandVideo.done(); } catch (x) {}
       }
     }
     // Export settings: size, frames per second and folder. Shown every time, filled with the last choice (remembered).

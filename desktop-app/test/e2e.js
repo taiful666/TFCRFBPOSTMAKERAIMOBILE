@@ -441,6 +441,51 @@ module.exports = async (T) => {
       check('export choices are remembered', /^25\|720\|.*chosen-folder/.test(again), again);
     }
 
+    /* 13b. video in the middle (shorts): a clip in place of the photos, cut + cropped, own texts, fast export */
+    if (!process.env.TF_SKIP_EXPORT) {
+      const ff = require(path.join(__dirname, '..', 'node_modules', 'ffmpeg-static')), cp = require('child_process');
+      const clip = path.join(OUT, 'band-clip.mp4');
+      cp.spawnSync(ff, ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=6', '-vf', 'drawbox=y=0:h=60:color=red@1:t=fill,drawbox=y=300:h=60:color=blue@1:t=fill', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '60', clip]);
+      check('video-in-the-middle button is on the preview and under the library', await until(() => ev('news', "!!document.querySelector('#tfPvBtns [data-a=bv]')&&!!document.getElementById('tfBVBtn')"), 8000));
+      const b64 = fs.readFileSync(clip).toString('base64');
+      const setOk = await ev('news', `(async()=>{const b=await (await fetch('data:video/mp4;base64,${b64}')).blob();const ok=await tfBandVideo.set(new File([b],'clip.mp4',{type:'video/mp4'}));const s=settings.bandVid;s.s=1;s.e=4;s.cw=.5;s.cx=.25;s.cy=0;
+        const sc=scenes.find(x=>!x.special&&!x.isChapter);tfBandVideo.setText(sc,'top','আমার নিজের শিরোনাম');tfBandVideo.setText(sc,'mid','আমার ভিডিওর লেখা');tfBandVideo.setText(sc,'bot','আমার নিচের লেখা এখানে।');
+        return ok&&tfBandVideo.on()&&Math.abs(tfBandVideo.timeAt(4.5)-2.5)<.01})()`, 20000);
+      check('a video can be put in the middle, with start / end and crop', !!setOk, setOk);
+      check('own texts are used: top, on the video, below', await ev('news', "(()=>{const sc=scenes.find(x=>!x.special&&!x.isChapter);return tfBandVideo.textFor(sc,'top')==='আমার নিজের শিরোনাম'&&tfBandVideo.textFor(sc,'mid')==='আমার ভিডিওর লেখা'&&window.tfCapAt(sc,0).s==='আমার নিচের লেখা এখানে।'})()"));
+      await ev('news', "(()=>{tfBandVideoEditor();return 1})()"); await sleep(1200);
+      check('the video editor shows the frame, start / end and the text boxes', await ev('news', "!!document.querySelector('#tfBVDlg canvas')&&!!document.querySelector('#tfBVDlg [data-k=s]')&&!!document.querySelector('#tfBVDlg [data-k=e]')&&!!document.querySelector('#tfBVDlg [data-x=top]')&&!!document.querySelector('#tfBVDlg [data-x=mid]')&&!!document.querySelector('#tfBVDlg [data-x=bot]')"));
+      await shot('news', '14-band-video-editor.png');
+      await ev('news', "(()=>{document.querySelector('#tfBVDlg [data-a=ok]').click();return 1})()");
+      // playing the preview: the clip runs by itself, in step with the news
+      const pv = await ev('news', "(async()=>{const sc=scenes.find(x=>!x.special&&!x.isChapter);T=sc.start;play();await new Promise(r=>setTimeout(r,2500));const v=tfBandVideo.video,r=[!v.paused,Math.abs(v.currentTime-tfBandVideo.timeAt(T))];pause();return r})()", 10000);
+      check('preview: the clip plays smoothly with the news', pv && pv[0] && pv[1] < .5, pv);
+      const dl = path.join(process.env.TF_TEST_PROFILE, 'chosen-folder'), before = new Set(fs.readdirSync(dl));
+      const t0 = Date.now();
+      ev('news', 'exportVideo()', 5000).catch(() => {});
+      await until(() => ev('news', "!!document.querySelector('#tfRev .row')"), 15000);
+      await ev('news', "(()=>{const b=document.querySelector('#tfRev [data-a=ok]');if(b)b.click();return 1})()");
+      await until(() => ev('news', "!!document.querySelector('#tfExp [data-a=go]')"), 10000);
+      await ev('news', "(()=>{document.querySelector('#tfExp [data-a=go]').click();return 1})()");
+      const got = await until(() => fs.readdirSync(dl).some((x) => x.endsWith('.mp4') && !before.has(x)), 420000, 1000);
+      const secs = (Date.now() - t0) / 1000, total = await ev('news', 'total');
+      const f = got && fs.readdirSync(dl).filter((x) => x.endsWith('.mp4') && !before.has(x)).map((x) => path.join(dl, x))[0];
+      console.log('    band video export: ' + secs.toFixed(1) + ' s for a ' + (+total).toFixed(1) + ' s video');
+      check('video-in-the-middle export makes an MP4', !!f && fs.statSync(f).size > 50000, f);
+      check('video-in-the-middle export is quick (no hang)', secs < Math.max(90, total * 4), { secs, total });
+      if (f) {
+        const sc1 = await ev('news', "(()=>{const sc=scenes.find(x=>!x.special&&!x.isChapter);return sc.start+1.2})()");
+        const png = path.join(OUT, '15-band-video-frame.png');
+        cp.spawnSync(ff, ['-loglevel', 'error', '-y', '-ss', String(sc1), '-i', f, '-frames:v', '1', png]);
+        const raw = cp.spawnSync(ff, ['-loglevel', 'error', '-ss', String(sc1), '-i', f, '-frames:v', '1', '-vf', 'scale=72:128', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'], { maxBuffer: 1 << 24 }).stdout;
+        // band in a 9:16 frame: top ≈ 28.7 % of the height, height ≈ 31.7 %; the cropped clip shows its red top bar there
+        const px = (x, y) => { const i = (y * 72 + x) * 3; return [raw[i], raw[i + 1], raw[i + 2]]; };
+        const y = Math.round(128 * (.287 + .317 * .1)), p = raw && raw.length >= 72 * 128 * 3 ? px(36, y) : null;
+        check('the exported frame shows the cropped clip in the middle', !!p && p[0] > 150 && p[1] < 90 && p[2] < 90, p);
+      }
+      await ev('news', "(async()=>{await tfBandVideo.set(null);settings.bandVid={};return 1})()");
+    }
+
     /* 14. dialogs: nothing should have popped up by itself */
     const bad = dialogs.filter((d) => !/খবর বসানো হয়েছে/.test(d));
     check('no unexpected pop-up dialogs', bad.length === 0, bad);

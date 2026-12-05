@@ -550,7 +550,7 @@ function waitLoaded(wc) {
 /* ---------- patches that run inside the two apps (desktop version only) ---------- */
 const patchSrc = {};
 let panelSrc = ''; try { panelSrc = fs.readFileSync(path.join(__dirname, 'basket-panel.js'), 'utf8'); } catch (e) {}
-const PATCH_FILES = { news: ['news.js', 'news-render.js', 'news-ui.js'], post: ['post.js'] };
+const PATCH_FILES = { news: ['news.js', 'news-render.js', 'news-ui.js', 'news-video.js'], post: ['post.js'] };
 for (const n of ['news', 'post']) {
   patchSrc[n] = PATCH_FILES[n].map((f) => { try { return fs.readFileSync(path.join(__dirname, 'patches', f), 'utf8'); } catch (e) { return ''; } }).filter(Boolean);
 }
@@ -1145,6 +1145,40 @@ ipcMain.handle('render:finish', async (e, opts) => {
   } catch (err) { cleanJob(); return { ok: false, msg: 'ফাইল সেভ করা যায়নি' }; }
 });
 let lastOut = '';
+/* ---------- video in the middle: FFmpeg cuts, crops and sizes the clip once, frame by frame, before the export ----------
+   (seeking a video for every frame in the page is slow; reading ready-made pictures is fast and never stutters) */
+let bvJob = null;
+function bvClean() { if (!bvJob) return; const d = bvJob.dir; bvJob = null; try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) {} }
+ipcMain.handle('bandvid:prep', async (e, o) => {
+  if (!fromApp(e) || !o || typeof o !== 'object' || !o.buf) return { ok: false };
+  const bin = getFfmpeg(); if (!bin) return { ok: false, msg: 'engine' };
+  bvClean();
+  const num = (x, lo, hi) => { x = +x; return isFinite(x) ? Math.max(lo, Math.min(hi, x)) : lo; };
+  const a = num(o.a, 0, 36000), len = num(o.len, .1, 600), fps = Math.round(num(o.fps, 1, 60));
+  const W = Math.round(num(o.w, 16, 4096) / 2) * 2, H = Math.round(num(o.h, 16, 4096) / 2) * 2;
+  const c = o.crop || {}, cx = num(c.x, 0, 1), cy = num(c.y, 0, 1), cw = num(c.w, .01, 1), ch = num(c.h, .01, 1);
+  try {
+    const b = Buffer.from(o.buf); if (b.length > 1600 * 1024 * 1024) return { ok: false, msg: 'big' };
+    const dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'tfbv-')), src = path.join(dir, 'clip');
+    fs.writeFileSync(src, b);
+    const vf = `crop=trunc(iw*${cw.toFixed(5)}/2)*2:trunc(ih*${ch.toFixed(5)}/2)*2:trunc(iw*${cx.toFixed(5)}):trunc(ih*${cy.toFixed(5)}),scale=${W}:${H}:flags=bicubic,fps=${fps}`;
+    const args = ['-y', '-hide_banner', '-loglevel', 'error', '-ss', a.toFixed(3), '-t', len.toFixed(3), '-i', src, '-an', '-vf', vf, '-q:v', '3', path.join(dir, 'f%05d.jpg')];
+    const j = { dir, n: 0, err: '' }; bvJob = j;
+    const code = await new Promise((res) => { const p = spawn(bin, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true }); j.proc = p; p.stderr.on('data', (d) => { j.err = (j.err + d).slice(-800); }); p.on('close', res); p.on('error', () => res(-1)); });
+    try { fs.unlinkSync(src); } catch (err) {}
+    if (bvJob !== j) return { ok: false, msg: 'cancel' };
+    j.n = fs.readdirSync(dir).filter((f) => /^f\d+\.jpg$/.test(f)).length;
+    if (code !== 0 || !j.n) { bvClean(); return { ok: false, msg: (j.err || '').split('\n').pop().slice(0, 120) }; }
+    return { ok: true, n: j.n };
+  } catch (err) { bvClean(); return { ok: false, msg: 'prep' }; }
+});
+ipcMain.handle('bandvid:frame', (e, i) => {
+  if (!fromApp(e) || !bvJob || !bvJob.n) return null;
+  const k = ((Math.round(+i) % bvJob.n) + bvJob.n) % bvJob.n;
+  try { return fs.readFileSync(path.join(bvJob.dir, 'f' + String(k + 1).padStart(5, '0') + '.jpg')); } catch (err) { return null; }
+});
+ipcMain.handle('bandvid:done', (e) => { if (!fromApp(e)) return false; try { bvJob && bvJob.proc && bvJob.proc.kill(); } catch (err) {} bvClean(); return true; });
+app.on('will-quit', bvClean);
 ipcMain.handle('exp:get', (e) => (fromApp(e) ? Object.assign({}, expCfg, { shown: expCfg.dir || defaultOutDir() }) : null));
 ipcMain.handle('exp:set', (e, o) => { if (!fromApp(e) || !o || typeof o !== 'object') return null; expCfg = cleanExp(Object.assign({}, expCfg, o)); saveSettings(); return Object.assign({}, expCfg, { shown: expCfg.dir || defaultOutDir() }); });
 ipcMain.handle('exp:pick-dir', async (e) => {

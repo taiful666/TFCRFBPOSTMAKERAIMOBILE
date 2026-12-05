@@ -445,7 +445,7 @@ module.exports = async (T) => {
     if (!process.env.TF_SKIP_EXPORT) {
       const ff = require(path.join(__dirname, '..', 'node_modules', 'ffmpeg-static')), cp = require('child_process');
       const clip = path.join(OUT, 'band-clip.mp4');
-      cp.spawnSync(ff, ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=6', '-vf', 'drawbox=y=0:h=60:color=red@1:t=fill,drawbox=y=300:h=60:color=blue@1:t=fill', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '60', clip]);
+      cp.spawnSync(ff, ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=6', '-f', 'lavfi', '-i', 'sine=frequency=300:duration=6', '-vf', 'drawbox=y=0:h=60:color=red@1:t=fill,drawbox=y=300:h=60:color=blue@1:t=fill', '-af', "volume='if(lt(mod(t,2),1),0.8,0)':eval=frame", '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '60', '-c:a', 'aac', '-shortest', clip]);
       check('video-in-the-middle button is on the preview and under the library', await until(() => ev('news', "!!document.querySelector('#tfPvBtns [data-a=bv]')&&!!document.getElementById('tfBVBtn')"), 8000));
       const b64 = fs.readFileSync(clip).toString('base64');
       const setOk = await ev('news', `(async()=>{const b=await (await fetch('data:video/mp4;base64,${b64}')).blob();const ok=await tfBandVideo.set(new File([b],'clip.mp4',{type:'video/mp4'}));const s=settings.bandVid;s.s=1;s.e=4;s.cw=.5;s.cx=.25;s.cy=0;
@@ -453,7 +453,13 @@ module.exports = async (T) => {
         return ok&&tfBandVideo.on()&&Math.abs(tfBandVideo.timeAt(4.5)-2.5)<.01})()`, 20000);
       check('a video can be put in the middle, with start / end and crop', !!setOk, setOk);
       check('own texts are used: top, on the video, below', await ev('news', "(()=>{const sc=scenes.find(x=>!x.special&&!x.isChapter);return tfBandVideo.textFor(sc,'top')==='আমার নিজের শিরোনাম'&&tfBandVideo.textFor(sc,'mid')==='আমার ভিডিওর লেখা'&&window.tfCapAt(sc,0).s==='আমার নিচের লেখা এখানে।'})()"));
-      await ev('news', "(()=>{tfBandVideoEditor();return 1})()"); await sleep(1200);
+      // the clip's own sound: where the speaker talks is found, music / voice go down there (the clip talks at 0–1, 2–3 s and is quiet at 1–2 s)
+      const sp = await ev('news', `(async()=>{const s=settings.bandVid;s.vol=1.2;s.dm=.1;s.dv=.3;const A=await tfBandVideo.loadAudio();const sc=scenes.find(x=>!x.special&&!x.isChapter);
+        const tAt=(clipT)=>{for(let t=sc.start;t<sc.start+sc.dur;t+=.05){if(Math.abs(tfBandVideo.timeAt(t)-clipT)<.03)return t;}return null};
+        const a=tAt(2.5),b=tAt(1.5);return [!!(A&&A.act&&A.act.length),a!=null&&tfBandVideo.speakAt(a),b!=null&&!tfBandVideo.speakAt(b)]})()`, 30000);
+      check('the clip sound is read and the speaker\'s talking parts are found', Array.isArray(sp) && sp.every(Boolean), sp);
+      await ev('news', "(()=>{tfBandVideoEditor();return 1})()"); await sleep(1500);
+      check('the editor has sound controls: clip volume, music and voice while the speaker talks', await ev('news', "!!document.querySelector('#tfBVDlg [data-k=vol]')&&!!document.querySelector('#tfBVDlg [data-k=dm]')&&!!document.querySelector('#tfBVDlg [data-k=dv]')&&!!document.querySelector('#tfBVDlg canvas.sp')"));
       check('the video editor shows the frame, start / end and the text boxes', await ev('news', "!!document.querySelector('#tfBVDlg canvas')&&!!document.querySelector('#tfBVDlg [data-k=s]')&&!!document.querySelector('#tfBVDlg [data-k=e]')&&!!document.querySelector('#tfBVDlg [data-x=top]')&&!!document.querySelector('#tfBVDlg [data-x=mid]')&&!!document.querySelector('#tfBVDlg [data-x=bot]')"));
       await shot('news', '14-band-video-editor.png');
       await ev('news', "(()=>{document.querySelector('#tfBVDlg [data-a=ok]').click();return 1})()");
@@ -481,6 +487,9 @@ module.exports = async (T) => {
         // band in a 9:16 frame: top ≈ 28.7 % of the height, height ≈ 31.7 %; the cropped clip shows its red top bar there
         const px = (x, y) => { const i = (y * 72 + x) * 3; return [raw[i], raw[i + 1], raw[i + 2]]; };
         const y = Math.round(128 * (.287 + .317 * .1)), p = raw && raw.length >= 72 * 128 * 3 ? px(36, y) : null;
+        const vd = cp.spawnSync(ff, ['-hide_banner', '-ss', String(sc1 - 1), '-t', '2.5', '-i', f, '-vn', '-af', 'volumedetect', '-f', 'null', '-'], { encoding: 'utf8' }).stderr || '';
+        const mv = +((vd.match(/max_volume:\s*(-?[\d.]+)/) || [])[1]);
+        check('the clip\'s own sound is in the exported video', isFinite(mv) && mv > -30, (vd.match(/(mean|max)_volume:.*$/gm) || [vd.slice(-200)]).join(' | '));
         check('the exported frame shows the cropped clip in the middle', !!p && p[0] > 150 && p[1] < 90 && p[2] < 90, p);
       }
       await ev('news', "(async()=>{await tfBandVideo.set(null);settings.bandVid={};return 1})()");

@@ -876,7 +876,7 @@ async function startNewsWith(state) {   // state: {script,raw,ans,set,ovr,pid,as
       let cur={};try{cur=JSON.parse(localStorage.getItem('tfx_set')||'{}')}catch(e){}
       let st;
       if(A.set)st=Object.assign({},A.set);
-      else{st=Object.assign({},cur);st.newsGroups=[];delete st.tl;st.netFor='';
+      else{st=Object.assign({},cur);st.newsGroups=[];delete st.tl;delete st.bandVid;st.netFor='';
         if(st.th&&typeof st.th==='object'){st.th=Object.assign({},st.th,{title:'',sub:'',ai:null,bg:'auto',bgFor:''});}}
       ['pexelsKey','ckey'].forEach(k=>{if(cur[k]!=null)st[k]=cur[k];});
       if(A.aspect)st.aspect=A.aspect;
@@ -912,6 +912,20 @@ ipcMain.handle('home:new', async (e, kind) => {
     const asp = kind === 'short' ? '9:16' : '16:9';
     if (basket.length) { returnTab = 'home'; sendAspect = asp; try { await sendFromBasket('video'); } finally { sendAspect = ''; } return true; }   // the picked news go into the new project
     await newProject(asp); return true;
+  }
+  if (kind === 'bandvideo') {             // 🎬 a video in the middle of a new shorts (the picked news, if any, go in too)
+    let file = '';
+    if (SELFTEST && process.env.TF_TEST_BANDVID) file = process.env.TF_TEST_BANDVID;
+    else {
+      const r = await dialog.showOpenDialog(win, { title: 'শর্টসের মাঝখানের ভিডিও', properties: ['openFile'], filters: [{ name: 'ভিডিও', extensions: ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', '3gp'] }] });
+      if (r.canceled || !r.filePaths[0]) return false; file = r.filePaths[0];
+    }
+    try { const st = fs.statSync(file); if (!st.isFile() || st.size > 1600 * 1024 * 1024) return false; } catch (err) { return false; }
+    pendingBandVid = file;
+    if (basket.length) { returnTab = 'home'; sendAspect = '9:16'; try { await sendFromBasket('video'); } finally { sendAspect = ''; } }
+    else await newProject('9:16', { chooser: false });   // the video editor comes first; the news choice follows it
+    try { const wc = views.news.webContents; await waitLoaded(wc); await wc.executeJavaScript('window.tfBandVideoTake&&window.tfBandVideoTake()', true); } catch (err) {}
+    return true;
   }
   if (kind === 'card') { showTab('post'); return true; }
   if (kind === 'viral') {               // 🎥 ভাইরাল ভিডিও কার্ড: the post maker opens straight on it
@@ -980,6 +994,13 @@ ipcMain.handle('home:import', async (e) => {
 // voice of an opened project goes back into the editor once the page has loaded
 ipcMain.handle('news:save', async (e) => { if (!from(e, 'news')) return null; try { return await autosaveNews(); } catch (err) { return null; } });
 ipcMain.handle('news:pending-voice', (e) => { if (!from(e, 'news')) return null; const v = pendingVoice; pendingVoice = null; return v; });
+let pendingBandVid = '';
+ipcMain.handle('news:take-bandvid', (e) => {
+  if (!from(e, 'news') || !pendingBandVid) return null;
+  const f = pendingBandVid; pendingBandVid = '';
+  try { const ext = path.extname(f).toLowerCase(); const type = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.mkv': 'video/x-matroska', '.avi': 'video/x-msvideo', '.3gp': 'video/3gpp' }[ext] || 'video/mp4';
+    const st = fs.statSync(f); return { name: path.basename(f), type, mtime: st.mtimeMs, data: fs.readFileSync(f) }; } catch (err) { return null; }
+});
 ipcMain.handle('news:take-media', (e) => (from(e, 'news') && switching ? pendingMedia : null));
 ipcMain.handle('news:new', async (e, aspect) => { if (!from(e, 'news') || switching) return false; await newProject(String(aspect || '')); return true; });
 ipcMain.handle('news:pick', (e) => { if (!from(e, 'news')) return false; setSub('live'); showTab('hub'); return true; });

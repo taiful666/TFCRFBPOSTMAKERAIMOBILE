@@ -36,7 +36,8 @@
   const keyOf = (sc) => String(sc.isChapter ? ('#' + (sc.chapterTitle || '')) : (sc.raw || sc.text || '')).slice(0, 300);
   function textFor(sc, k) { const m = S().tx, o = m && sc && m[keyOf(sc)]; return o && o[k] != null && o[k] !== undefined ? o[k] : null; }
   function setText(sc, k, v) { const s = S(); if (!s.tx || typeof s.tx !== 'object') s.tx = {}; const key = keyOf(sc); const o = s.tx[key] || (s.tx[key] = {}); if (v == null) delete o[k]; else o[k] = v; if (!Object.keys(o).length) delete s.tx[key]; sc._caps = null; sc._capSrc = null; redraw(); }
-  const on = () => !!(vid && S().on !== false && dur() > 0 && typeof LIVE !== 'undefined' && !LIVE);
+  // the video belongs to its own project: it shows only when this project chose it (same clip key)
+  const on = () => !!(vid && S().on === true && S().key && S().key === bKey() && dur() > 0 && typeof LIVE !== 'undefined' && !LIVE);
 
   // keep the clip in step with the preview
   let lastSeek = 0;
@@ -212,15 +213,44 @@
     if (vid) { try { vid.pause(); URL.revokeObjectURL(vid.src); } catch (e) {} }
     vid = null; blob = null;
     aud = null;
-    if (!b) { await IDB.set(KEY, null); redraw(); return false; }
+    if (!b) { redraw(); return false; }
     const v = await blobVid(b); if (!v) { say('ভিডিওটি খোলা যায়নি', 'bad'); return false; }
     v.loop = false; v.muted = true; v.addEventListener('seeked', redraw);
     vid = v; blob = b;
     if (!keepSettings) { const s = S(); s.on = true; s.s = 0; s.e = 0; s.cx = null; s.cy = null; s.cw = 0; if (s.txt == null) s.txt = true; if (s.vol == null) s.vol = 1; }
-    aud = null; await IDB.set(KEY, b); persist(); redraw(); audSoon(); return true;
+    aud = null; S().key = bKey(); if (!keepSettings) S().on = true;
+    try { await IDB.set('tfBV:' + S().key, b); let L = []; try { L = JSON.parse(localStorage.getItem('tfBVKeys') || '[]'); } catch (e) {} L = [S().key, ...L.filter((x) => x !== S().key)];
+      for (const old of L.slice(6)) { try { await IDB.set('tfBV:' + old, null); } catch (e) {} } localStorage.setItem('tfBVKeys', JSON.stringify(L.slice(0, 6))); } catch (e) {}
+    persist(); redraw(); audSoon(); return true;
   }
   window.tfBandVideo.set = setBlob;
-  (async () => { try { const b = await IDB.get(KEY); if (b) await setBlob(b, true); } catch (e) {} })();
+  // on start: this project's clip (by its key); the one clip of the first version (no key yet) is taken over once
+  async function loadMine() {
+    try {
+      const s = settings.bandVid;
+      if (s && s.key) { if (s.key === bKey() && vid) return; const b = await IDB.get('tfBV:' + s.key); if (b) await setBlob(b, true); return; }
+      const legacy = await IDB.get(KEY);
+      if (legacy && s && s.on !== false && (s.s != null || s.cw != null)) { s.on = true; await setBlob(legacy, true); }
+      if (legacy) await IDB.set(KEY, null);
+    } catch (e) { console.warn('band video load', e); }
+  }
+  loadMine();
+  // a video given on the home screen ("ভিডিও দিয়ে শর্টস"): put it in, then open the editor
+  window.tfBandVideoTake = async function () {
+    try {
+      const r = window.tfShell && window.tfShell.takeBandVideo ? await window.tfShell.takeBandVideo() : null; if (!r || !r.data) return false;
+      const f = new File([r.data], r.name || 'clip.mp4', { type: r.type || 'video/mp4', lastModified: Math.round(r.mtime || Date.now()) });
+      say('ভিডিও খোলা হচ্ছে…', 'info');
+      const ok = await setBlob(f); if (!ok) return false;
+      S().on = true; persist();
+      // no news yet → after the video is set, the usual choice (write own news / take from the papers)
+      const after = () => { try { const noNews = !scenes.length && !String((D.getElementById('script') || {}).value || '').trim(); if (noNews && typeof window.tfStartScreen === 'function') window.tfStartScreen(); } catch (e) {} };
+      setTimeout(() => { try { D.getElementById('tfStart') && D.getElementById('tfStart').remove(); editor({ after }); } catch (e) {} }, 300);
+      say('✔ ভিডিও মাঝখানে বসানো হয়েছে — সময় আর অংশ ঠিক করে নিন', 'ok');
+      return true;
+    } catch (e) { console.error('band video take', e); return false; }
+  };
+  setTimeout(() => { window.tfBandVideoTake(); }, 600);
 
   /* ---------- the editor ---------- */
   const css = D.createElement('style'); css.textContent = [
@@ -235,14 +265,14 @@
     '.tfBV .empty{padding:40px 10px;text-align:center;color:#8A92A3;border:1px dashed #323845;border-radius:12px}'
   ].join(''); D.head.appendChild(css);
 
-  function editor() {
+  function editor(opts) {
     const old = D.getElementById('tfBVDlg'); if (old) old.remove();
     const ov = D.createElement('div'); ov.id = 'tfBVDlg'; ov.className = 'tfDlg tfBV';
     ov.innerHTML = '<div class="bx" role="dialog" aria-label="মাঝখানে ভিডিও"><div class="hd"><b>মাঝখানে ভিডিও (ছবির বদলে)</b><button class="x" data-a="close" aria-label="বন্ধ">×</button></div><div class="bd"></div></div>';
     D.body.appendChild(ov);
     const bd = ov.querySelector('.bd');
     let raf = 0, loopPlay = false;
-    const close = () => { cancelAnimationFrame(raf); loopPlay = false; if (vid) { try { vid.pause(); } catch (e) {} } audSoon(); ov.remove(); D.removeEventListener('keydown', k, true); redraw(); };
+    const close = () => { cancelAnimationFrame(raf); loopPlay = false; if (vid) { try { vid.pause(); } catch (e) {} } audSoon(); ov.remove(); D.removeEventListener('keydown', k, true); redraw(); if (opts && typeof opts.after === 'function') { try { opts.after(); } catch (e) {} } };
     const k = (e) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); close(); } };
     D.addEventListener('keydown', k, true);
     ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(); });
@@ -318,7 +348,7 @@
       const pb = bd.querySelector('[data-a=play]');
       pb.onclick = () => { loopPlay = !loopPlay; if (loopPlay) { const [a] = range(); setT(a); previewSound(); vid.play().catch(() => {}); pb.textContent = '⏸ থামান'; } else { vid.pause(); pb.textContent = '▶ চালিয়ে দেখুন'; } };
       bd.querySelector('[data-a=up]').onclick = async () => { const f = await pick(); if (f) { loopPlay = false; if (await setBlob(f)) { say('✔ ভিডিও বদলানো হয়েছে', 'ok'); paint(); } } };
-      bd.querySelector('[data-a=del]').onclick = async () => { loopPlay = false; await setBlob(null); s.on = false; persist(); say('ভিডিও সরানো হয়েছে — আবার ছবি দেখাবে', 'ok'); paint(); };
+      bd.querySelector('[data-a=del]').onclick = async () => { loopPlay = false; const k0 = s.key; await setBlob(null); if (k0) { try { await IDB.set('tfBV:' + k0, null); } catch (e) {} } s.on = false; s.key = ''; persist(); say('ভিডিও সরানো হয়েছে — আবার ছবি দেখাবে', 'ok'); paint(); };
       bd.querySelector('[data-a=ok]').onclick = () => { persist(); close(); say('✔ মাঝখানের ভিডিও ঠিক করা হয়েছে', 'ok'); };
       // drag the frame to move it; drag its corner to make it bigger / smaller
       let drag = null;

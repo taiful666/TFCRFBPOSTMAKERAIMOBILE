@@ -493,6 +493,25 @@ module.exports = async (T) => {
         check('the exported frame shows the cropped clip in the middle', !!p && p[0] > 150 && p[1] < 90 && p[2] < 90, p);
       }
       await ev('news', "(async()=>{await tfBandVideo.set(null);settings.bandVid={};return 1})()");
+
+      /* 13c. home: "ভিডিও দিয়ে শর্টস" — a video starts a new shorts, the video sits in the middle under the news layers */
+      process.env.TF_TEST_BANDVID = clip;
+      check('home has "ভিডিও দিয়ে শর্টস" (top row and next to the video buttons)', await ev('home', "!!document.querySelector('.sb[data-k=bandvideo]')&&!!document.querySelector('.mk [data-k=bandvideo]')"));
+      await shot('home', '16-home-video-shorts.png');
+      await ev('home', "(()=>{document.querySelector('.mk [data-k=bandvideo]').click();return 1})()");
+      await until(() => !T.switching && T.activeTab === 'news', 30000); await waitNewsIdle();
+      const hv = await until(() => ev('news', "(()=>{try{return tfBandVideo.on()&&settings.aspect==='9:16'&&!!document.getElementById('tfBVDlg')}catch(e){return false}})()"), 30000);
+      check('"ভিডিও দিয়ে শর্টস" opens a 9:16 shorts with the video in the middle and its editor open', !!hv, await ev('news', "JSON.stringify({a:settings.aspect,bv:settings.bandVid,dlg:!!document.getElementById('tfBVDlg')})"));
+      await shot('news', '17-video-shorts-editor.png');
+      check('the video editor is on top (nothing covers it)', await ev('news', "(()=>{const d=document.querySelector('#tfBVDlg .bx');if(!d)return false;const r=d.getBoundingClientRect();const el=document.elementFromPoint(r.left+r.width/2,r.top+40);return !!(el&&el.closest('#tfBVDlg'))})()"));
+      await ev('news', "(()=>{const d=document.querySelector('#tfBVDlg [data-a=ok]');if(d)d.click();return 1})()");
+      check('after the video, the news choice follows (own news / from the papers)', await until(() => ev('news', "!!document.getElementById('tfStart')"), 5000));
+      await ev('news', "(()=>{const x=document.querySelector('#tfStart [data-a=close]');if(x)x.click();return 1})()");
+      delete process.env.TF_TEST_BANDVID;
+      await ev('home', "(()=>{document.querySelector('.mk [data-k=short]').click();return 1})()");
+      await until(() => !T.switching && T.activeTab === 'news', 30000); await waitNewsIdle(); await sleep(1500);
+      await until(() => ev('news', "!!window.tfBandVideo"), 20000);
+      check('a new normal shorts does not carry the last project\'s video', await ev('news', "(()=>{try{return !tfBandVideo.on()&&!(settings.bandVid&&settings.bandVid.on)}catch(e){return false}})()"), await ev('news', "JSON.stringify(settings.bandVid||null)"));
     }
 
     /* 14. dialogs: nothing should have popped up by itself */

@@ -505,8 +505,28 @@ module.exports = async (T) => {
       await shot('news', '17-video-shorts-editor.png');
       check('the video editor is on top (nothing covers it)', await ev('news', "(()=>{const d=document.querySelector('#tfBVDlg .bx');if(!d)return false;const r=d.getBoundingClientRect();const el=document.elementFromPoint(r.left+r.width/2,r.top+40);return !!(el&&el.closest('#tfBVDlg'))})()"));
       await ev('news', "(()=>{const d=document.querySelector('#tfBVDlg [data-a=ok]');if(d)d.click();return 1})()");
-      check('after the video, the news choice follows (own news / from the papers)', await until(() => ev('news', "!!document.getElementById('tfStart')"), 5000));
-      await ev('news', "(()=>{const x=document.querySelector('#tfStart [data-a=close]');if(x)x.click();return 1})()");
+      // a video project: no news / Gemini steps; the video and the own texts are the whole short, as long as the clip
+      const vp = await until(() => ev('news', "(()=>{const c=scenes.filter(x=>!x.special);if(!c.length)return null;const L=c[c.length-1];return {n:c.length,len:+(L.start+L.dur-c[0].start).toFixed(2),card:!!document.getElementById('tfVidCard'),mode:document.body.classList.contains('tfVidMode'),start:!!document.getElementById('tfStart'),gal:GALLERY.map(g=>g.name)}})()"), 15000);
+      check('video shorts: no news step, a short as long as the video (6 s), the video card in the panel', !!vp && !vp.start && vp.card && vp.mode && Math.abs(vp.len - 6) < .15, vp);
+      await ev('news', `(()=>{const c=document.getElementById('tfVidCard');const set=(k,v)=>{const e=c.querySelector('[data-v='+k+']');e.value=v;e.dispatchEvent(new Event('input'))};set('vTop','নিজের শিরোনাম');set('vMid','গুলির চিহ্ন');set('vBot','প্রথম লাইনের কথা।\\nদ্বিতীয় লাইনের কথা।');return 1})()`);
+      const vt = await until(() => ev('news', "(()=>{const c=scenes.filter(x=>!x.special);if(c.length!==2)return null;const L=c[1];return {n:c.length,len:+(L.start+L.dur-c[0].start).toFixed(2),top:tfBandVideo.textFor(c[0],'top'),mid:tfBandVideo.textFor(c[0],'mid'),cap:window.tfCapAt(c[1],.1).s}})()"), 8000);
+      check('own texts make the short: top headline, words on the video, each line below in turn — still 6 s', !!vt && vt.top === 'নিজের শিরোনাম' && vt.mid === 'গুলির চিহ্ন' && /দ্বিতীয়/.test(vt.cap) && Math.abs(vt.len - 6) < .15, vt);
+      // voice-over from a news text: the Gemini prompt asks for as much text as the video is long; the answer fills the short
+      const gp = await ev('news', "(()=>{settings.bandVid.vNews='পরীক্ষার খবর: সীমান্তে হামলার পর গাড়ির ভিডিও সামনে এসেছে।';const p=window.tfVidPrompt();return {sec:/৬ সেকেন্ড/.test(p),words:/প্রায় [০-৯]+ শব্দ/.test(p),news:/সীমান্তে হামলার/.test(p),card:!!document.querySelector('#tfVidCard [data-a=gem]')&&!!document.querySelector('#tfVidCard [data-a=tts]')}})()");
+      check('voice-over: the Gemini prompt is sized to the video (seconds → words) and has the news', gp && gp.sec && gp.words && gp.news && gp.card, gp);
+      const ga = await until(() => ev('news', "(()=>{const N=String.fromCharCode(10);window.tfVidAnswer(['শিরোনাম: জেমিনির শিরোনাম','মূল কথা: বড় কথা','১. প্রথম বাক্য এখানে।','২. দ্বিতীয় বাক্য এখানে।','৩. তৃতীয় বাক্য এখানে।'].join(N));const c=scenes.filter(x=>!x.special);const L=c[c.length-1];return c.length===3?{top:settings.bandVid.vTop,mid:settings.bandVid.vMid,n:c.length,first:c[0].text,len:+(L.start+L.dur-c[0].start).toFixed(2)}:null})()"), 8000);
+      check('voice-over: pasting the Gemini answer fills the headline, the words on the video and the lines (still 6 s)', !!ga && ga.top === 'জেমিনির শিরোনাম' && ga.mid === 'বড় কথা' && /^প্রথম বাক্য/.test(ga.first) && Math.abs(ga.len - 6) < .15, ga);
+      check('the thumbnail gets a cropped picture from the video (not the uncropped clip)', await until(() => ev('news', "GALLERY.some(g=>g.name==='ভিডিওর ছবি'&&g.kind!=='video')&&!GALLERY.some(g=>g.kind==='video')"), 10000), await ev('news', "JSON.stringify(GALLERY.map(g=>[g.name,g.kind]))"));
+      // free crop: pull the right side, then the bottom side with the mouse — any shape; the frame stays inside the window
+      const fc = await ev('news', `(async()=>{tfBandVideoEditor();await new Promise(r=>setTimeout(r,700));const cv=document.querySelector('#tfBVDlg .pv canvas');const s=settings.bandVid;s.cx=.1;s.cy=.1;s.cw=.8;s.ch=.8;const r=cv.getBoundingClientRect();
+        const at=(fx,fy)=>({clientX:r.left+fx*r.width,clientY:r.top+fy*r.height,bubbles:true});const drag=(a,b)=>{cv.dispatchEvent(new MouseEvent('mousedown',at(...a)));cv.dispatchEvent(new MouseEvent('mousemove',at(...b)));window.dispatchEvent(new MouseEvent('mouseup',at(...b)));};
+        drag([.9,.5],[.6,.5]);const A=[+s.cw.toFixed(2),+s.ch.toFixed(2)];drag([.5,.9],[.5,.5]);const B=[+s.cw.toFixed(2),+s.ch.toFixed(2)];
+        renderAt(scenes.find(x=>!x.special).start+1);const fits=r.height<=innerHeight*.52;await new Promise(q=>setTimeout(q,300));return {A,B,fits}})()`, 15000);
+      check('free crop with the mouse: sides move on their own (any shape), the editor fits the window', fc && fc.A[0] === .5 && fc.A[1] === .8 && fc.B[0] === .5 && fc.B[1] === .4 && fc.fits, fc);
+      await shot('news', '19-free-crop-editor.png');
+      await ev('news', "(()=>{const d=document.querySelector('#tfBVDlg [data-a=ok]');if(d)d.click();return 1})()");
+      await ev('news', "(()=>{const sc=scenes.find(x=>!x.special);T=sc.start+2;dirty=true;return 1})()"); await sleep(800);
+      await shot('news', '18-video-shorts-ready.png');
       delete process.env.TF_TEST_BANDVID;
       await ev('home', "(()=>{document.querySelector('.mk [data-k=short]').click();return 1})()");
       await until(() => !T.switching && T.activeTab === 'news', 30000); await waitNewsIdle(); await sleep(1500);

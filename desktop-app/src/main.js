@@ -1203,7 +1203,7 @@ ipcMain.handle('bandvid:prep', async (e, o) => {
   try {
     const src = bvSource(o); if (!src) return { ok: false, need: true };
     const dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'tfbv-'));
-    const vf = `crop=trunc(iw*${cw.toFixed(5)}/2)*2:trunc(ih*${ch.toFixed(5)}/2)*2:trunc(iw*${cx.toFixed(5)}):trunc(ih*${cy.toFixed(5)}),scale=${W}:${H}:flags=bicubic,fps=${fps}`;
+    const vf = `crop=trunc(iw*${cw.toFixed(5)}/2)*2:trunc(ih*${ch.toFixed(5)}/2)*2:trunc(iw*${cx.toFixed(5)}):trunc(ih*${cy.toFixed(5)}),scale=${W}:${H}:force_original_aspect_ratio=decrease:flags=bicubic,scale=trunc(iw/2)*2:trunc(ih/2)*2,fps=${fps}`;
     const args = ['-y', '-hide_banner', '-loglevel', 'error', '-ss', a.toFixed(3), '-t', len.toFixed(3), '-i', src, '-an', '-vf', vf, '-q:v', '3', path.join(dir, 'f%05d.jpg')];
     const j = { dir, n: 0, err: '' }; bvJob = j;
     const code = await new Promise((res) => { const p = spawn(bin, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true }); j.proc = p; p.stderr.on('data', (d) => { j.err = (j.err + d).slice(-800); }); p.on('close', res); p.on('error', () => res(-1)); });

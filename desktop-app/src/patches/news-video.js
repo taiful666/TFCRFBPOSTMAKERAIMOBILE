@@ -21,10 +21,18 @@
   const S = () => { if (!settings.bandVid || typeof settings.bandVid !== 'object') settings.bandVid = {}; return settings.bandVid; };
   const dur = () => (vid && isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 0);
   function range() { const s = S(), d = dur(); let a = Math.max(0, Math.min(+s.s || 0, Math.max(0, d - .3))), b = +s.e > 0 ? Math.min(+s.e, d) : d; if (b - a < .3) b = Math.min(d, a + .3); return [a, b]; }
-  const timeAt = (T) => { const [a, b] = range(); const len = Math.max(.1, b - a); return a + (((T || 0) % len) + len) % len; };
+  const vMode = () => S().mode === 'video';
+  const tOff = () => { if (!vMode()) return 0; try { const x = scenes.find((y) => !y.special); return x ? x.start : 0; } catch (e) { return 0; } };
+  const timeAt = (T) => { const [a, b] = range(); const len = Math.max(.1, b - a); T = (T || 0) - tOff(); return a + (((T || 0) % len) + len) % len; };
   // crop frame (fractions of the video): x, y, w — the height follows the band's shape
+  // any part, any shape (free crop: cx, cy, cw, ch); the older 16:9-only crop still reads the same
+  const cl = (x, a, b) => Math.max(a, Math.min(b, x));
   function crop() {
     const s = S(), vw = vid.videoWidth || 16, vh = vid.videoHeight || 9;
+    if (s.ch > 0 && s.cw > 0) {
+      const w = cl(+s.cw, .04, 1), h = cl(+s.ch, .04, 1), x = cl(+s.cx || 0, 0, 1 - w), y = cl(+s.cy || 0, 0, 1 - h);
+      const f = Math.min(1 / w, 1 / h); return { x, y, w, h, wMax: w * f, free: true };
+    }
     const wMax = Math.min(1, (vh * BA) / vw);                    // widest 16:9 frame that fits
     let w = Math.max(.12, Math.min(wMax, s.cw > 0 ? s.cw : wMax));
     const h = (w * vw / BA) / vh;
@@ -34,7 +42,12 @@
   }
   // own texts: top headline, words on the video, text below (per scene; empty box = automatic)
   const keyOf = (sc) => String(sc.isChapter ? ('#' + (sc.chapterTitle || '')) : (sc.raw || sc.text || '')).slice(0, 300);
-  function textFor(sc, k) { const m = S().tx, o = m && sc && m[keyOf(sc)]; return o && o[k] != null && o[k] !== undefined ? o[k] : null; }
+  function textFor(sc, k) {
+    if (vMode() && sc && !sc.special) {
+      if (k === 'top') { const v = String(S().vTop || '').trim(); return v || null; }
+      if (k === 'mid') return String(S().vMid || '').trim();
+      if (k === 'bot') return String(S().vBot || '').trim() ? null : '';
+    } const m = S().tx, o = m && sc && m[keyOf(sc)]; return o && o[k] != null && o[k] !== undefined ? o[k] : null; }
   function setText(sc, k, v) { const s = S(); if (!s.tx || typeof s.tx !== 'object') s.tx = {}; const key = keyOf(sc); const o = s.tx[key] || (s.tx[key] = {}); if (v == null) delete o[k]; else o[k] = v; if (!Object.keys(o).length) delete s.tx[key]; sc._caps = null; sc._capSrc = null; redraw(); }
   // the video belongs to its own project: it shows only when this project chose it (same clip key)
   const on = () => !!(vid && S().on === true && S().key && S().key === bKey() && dur() > 0 && typeof LIVE !== 'undefined' && !LIVE);
@@ -83,7 +96,7 @@
     const c = crop(), vw = vid.videoWidth, vh = vid.videoHeight;
     ctx.save(); ctx.beginPath(); ctx.rect(0, top, MW, sh); ctx.clip();
     ctx.fillStyle = '#0B0E18'; ctx.fillRect(0, top, MW, sh);
-    try { if (exp && exp.bmp && exportingNow()) ctx.drawImage(exp.bmp, 0, top, MW, sh); else ctx.drawImage(vid, c.x * vw, c.y * vh, c.w * vw, c.h * vh, 0, top, MW, sh); } catch (e) {}
+    try { if (exp && exp.bmp && exportingNow()) drawPart(ctx, exp.bmp, 0, 0, exp.bmp.width, exp.bmp.height, 0, top, MW, sh); else drawPart(ctx, vid, c.x * vw, c.y * vh, c.w * vw, c.h * vh, 0, top, MW, sh); } catch (e) {}
     // the key words of this news on the clip (can be switched off)
     if ((S().txt !== false || textFor(sc, 'mid')) && (!sc.isChapter || textFor(sc, 'mid')) && window.tfV15) {
       try {
@@ -206,6 +219,18 @@
     if (exp) { try { exp.bmp && exp.bmp.close(); } catch (e) {} if (exp.next) exp.next.p.then((b) => { try { b && b.close(); } catch (e) {} }); }
     exp = null; try { const R = window.tfShell && window.tfShell.render; R && R.bvDone && R.bvDone(); } catch (e) {}
   }
+  const soft = D.createElement('canvas'); soft.width = 64; soft.height = 36;
+  function drawPart(g, src, sx, sy, sw, sh, x, y, W, H) {
+    if (!sw || !sh) return;
+    const ra = sw / sh, rb = W / H;
+    if (Math.abs(ra - rb) / rb < .025) { g.drawImage(src, sx, sy, sw, sh, x, y, W, H); return; }
+    // background: the middle of the part, filling the band, very soft (drawn tiny, then scaled up) and darker
+    let bx = sx, by = sy, bw = sw, bh = sh; if (ra > rb) { bw = sh * rb; bx = sx + (sw - bw) / 2; } else { bh = sw / rb; by = sy + (sh - bh) / 2; }
+    const q = soft.getContext('2d'); q.imageSmoothingEnabled = true; q.drawImage(src, bx, by, bw, bh, 0, 0, soft.width, soft.height);
+    g.save(); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(soft, x - W * .03, y - H * .03, W * 1.06, H * 1.06); g.fillStyle = 'rgba(0,0,0,.38)'; g.fillRect(x, y, W, H);
+    const k = Math.min(W / sw, H / sh), dw = sw * k, dh = sh * k, dx = x + (W - dw) / 2, dy = y + (H - dh) / 2;
+    g.shadowColor = 'rgba(0,0,0,.5)'; g.shadowBlur = 24; g.drawImage(src, sx, sy, sw, sh, dx, dy, dw, dh); g.restore();
+  }
   const exportingNow = () => { try { return !!exporting; } catch (e) { return false; } };
   window.tfBandVideo = { on, draw, seek, prep, frame, done, timeAt, textFor, setText, audioMix, speakAt, loadAudio, get video() { return vid; } };
 
@@ -234,7 +259,162 @@
       if (legacy) await IDB.set(KEY, null);
     } catch (e) { console.warn('band video load', e); }
   }
-  loadMine();
+  loadMine().then(() => { if (vMode() && vid) { vRebuild(true); vCard(); } });
+
+  /* ---------- video project ("ভিডিও দিয়ে শর্টস"): no news steps; the video and your own texts are the whole short ---------- */
+  function vScript() {
+    const lines = String(S().vBot || '').split(/\n+/).map((x) => x.replace(/[#*@]/g, '').trim()).filter(Boolean);
+    if (!lines.length) lines.push(String(S().vTop || '').replace(/[#*@]/g, '').trim() || 'ভিডিও');
+    return lines.join('\n\n');
+  }
+  let rbT = 0;
+  function vRebuild(now) {
+    clearTimeout(rbT);
+    const go = () => {
+      if (!vMode() || !vid) return;
+      try {
+        const el = D.getElementById('script'), sc = vScript();
+        if (el && (el.value !== sc || !scenes.length)) { el.value = sc; try { localStorage.setItem('tfx_script', sc); } catch (e) {} build(true); }
+        else relayout();
+      } catch (e) { console.warn('video project', e); }
+      redraw();
+    };
+    if (now) go(); else rbT = setTimeout(go, 600);
+  }
+  // the short lasts exactly as long as the chosen part of the clip (a voice, if given, decides instead)
+  function vFit() {
+    if (!vMode() || !vid || !scenes.length) return;
+    try { if (synced()) return; } catch (e) {}
+    const [a, b] = range(), L = Math.max(.5, b - a), cs = scenes.filter((x) => !x.special); if (!cs.length) return;
+    const w = cs.map((x) => Math.max(8, String(x.text || '').length)), sum = w.reduce((p, q) => p + q, 0);
+    let st = cs[0].start; cs.forEach((x, i) => { x.start = st; x.dur = L * w[i] / sum; x.manual = true; st += x.dur; });
+    scenes.filter((x) => x.special && x.start >= cs[0].start && !cs.includes(x)).forEach((x) => { x.start = st; st += x.dur; });
+    let tail = 0; try { tail = thE(); } catch (e) {}
+    total = st + tail;
+  }
+  try { const _L = layout; layout = function () { _L.apply(this, arguments); try { vFit(); } catch (e) {} }; } catch (e) {}
+  // the picture for the thumbnail: a frame from the middle of the chosen part, cropped like the video (no logo from the edges)
+  async function vStill() {
+    if (!vid || !blob) return;
+    try {
+      const [a, b] = range(), c = crop(), v2 = D.createElement('video'); v2.muted = true; v2.preload = 'auto'; v2.src = URL.createObjectURL(blob);
+      await new Promise((r) => { v2.onloadeddata = r; v2.onerror = r; setTimeout(r, 8000); });
+      await new Promise((r) => { v2.onseeked = r; setTimeout(r, 4000); try { v2.currentTime = (a + b) / 2; } catch (e) { r(); } });
+      const vw = v2.videoWidth, vh = v2.videoHeight; if (!vw) { URL.revokeObjectURL(v2.src); return; }
+      const cv3 = D.createElement('canvas'); cv3.width = 1280; cv3.height = 720; drawPart(cv3.getContext('2d'), v2, c.x * vw, c.y * vh, c.w * vw, c.h * vh, 0, 0, 1280, 720);
+      URL.revokeObjectURL(v2.src);
+      const jb = await new Promise((r) => cv3.toBlob(r, 'image/jpeg', .9)); if (!jb) return;
+      // the same video file in the library (uncropped, with its logo) and an old still go away
+      for (let i = GALLERY.length - 1; i >= 0; i--) { const g = GALLERY[i]; if (g.name === 'ভিডিওর ছবি' || (g.kind === 'video' && g.blob && g.blob.size === blob.size)) GALLERY.splice(i, 1); }
+      await addGalleryFiles([new File([jb], 'ভিডিওর ছবি.jpg', { type: 'image/jpeg' })]);
+      try { saveGallery(); } catch (e) {} try { renderGallery(); } catch (e) {} try { if (typeof thDraw === 'function') thDraw(); } catch (e) {}
+    } catch (e) { console.warn('video still', e); }
+  }
+  // the card in the left panel (in place of the news / Gemini steps)
+  const vcss = D.createElement('style'); vcss.textContent = [
+    'body.tfVidMode #tfPanel .tfPane[data-p=news]>:not(#tfVidCard){display:none!important}',
+    '#tfVidCard{display:flex;flex-direction:column;gap:10px;padding:14px;border:1px solid rgba(127,127,127,.25);border-radius:14px;margin:4px 0 10px}',
+    '#tfVidCard .hd{display:flex;align-items:center;gap:8px}#tfVidCard .hd b{font-size:15px;flex:1}#tfVidCard .hd span{font-size:12px;opacity:.7}',
+    '#tfVidCard label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;font-weight:700}',
+    '#tfVidCard input,#tfVidCard textarea{font:inherit;font-size:14px;font-weight:600;padding:8px 10px;border-radius:9px;border:1px solid rgba(127,127,127,.35);background:transparent;color:inherit;outline:none}#tfVidCard textarea{resize:vertical;min-height:84px}',
+    '#tfVidCard input:focus,#tfVidCard textarea:focus{border-color:#E5391B}',
+    '#tfVidCard .r{display:flex;gap:8px;flex-wrap:wrap}#tfVidCard button{height:34px;padding:0 14px;border-radius:9px;border:1px solid rgba(127,127,127,.35);background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:700;cursor:pointer}',
+    '#tfVidCard button:hover{border-color:#E5391B}#tfVidCard button.p{background:#16A36A;border-color:#16A36A;color:#fff}#tfVidCard button.e{background:#E5391B;border-color:#E5391B;color:#fff}',
+    '#tfVidCard .n{font-size:12px;opacity:.7;margin:0;line-height:1.5}',
+    '#tfVidCard details.vo{border:1px dashed rgba(127,127,127,.4);border-radius:11px;padding:8px 10px}#tfVidCard details.vo[open]{display:flex;flex-direction:column;gap:9px}#tfVidCard summary{cursor:pointer;font-size:13px;font-weight:800}'
+  ].join(''); D.head.appendChild(vcss);
+  function vCard() {
+    const want = vMode() && !!vid;
+    D.body.classList.toggle('tfVidMode', want);
+    let c = D.getElementById('tfVidCard');
+    if (!want) { if (c) c.remove(); return; }
+    const pane = D.querySelector('#tfPanel .tfPane[data-p=news]'); if (!pane) return;
+    if (!c) {
+      c = D.createElement('div'); c.id = 'tfVidCard';
+      c.innerHTML = '<div class="hd"><b>🎬 ভিডিও শর্টস</b><span data-t="len"></span></div>' +
+        '<button class="e" data-a="edit" type="button">✂ ভিডিওর সময় · অংশ · শব্দ</button>' +
+        '<label>উপরের শিরোনাম<input data-v="vTop" type="text" placeholder="যেমন: বান্দরবানে বিজিবির গাড়িতে হামলা"></label>' +
+        '<label>ভিডিওর উপর লেখা (ইচ্ছা হলে)<input data-v="vMid" type="text" placeholder="ফাঁকা রাখলে কিছু দেখাবে না"></label>' +
+        '<label>নিচের লেখা — প্রতি লাইন আলাদা করে আসবে<textarea data-v="vBot" placeholder="এক লাইনে এক কথা লিখুন"></textarea></label>' +
+        '<details class="vo"><summary>🎙 ভয়েস ওভার (ইচ্ছা হলে) — খবর থেকে, ভিডিওর মাপে</summary>' +
+          '<label>খবর পেস্ট করুন<textarea data-v="vNews" placeholder="যে খবর নিয়ে ভয়েস হবে, পুরোটা এখানে দিন"></textarea></label>' +
+          '<div class="r"><button data-a="gem" type="button">১. কপি করে জেমিনি খুলুন</button></div>' +
+          '<label>২. জেমিনির উত্তর পেস্ট করুন<textarea data-a2="ans" placeholder="জেমিনির পুরো উত্তর এখানে — শিরোনাম আর লাইনগুলো নিজে বসে যাবে"></textarea></label>' +
+          '<p class="n" data-t="fit"></p>' +
+          '<div class="r"><button class="e" data-a="tts" type="button">৩. কার্টেসিয়া দিয়ে ভয়েস বানান</button><button data-a="voice" type="button">ভয়েসের সেটিংস / নিজে রেকর্ড</button></div>' +
+        '</details>' +
+        '<div class="r"><button data-a="thumb" type="button">🖼 থাম্বনেইল</button></div>' +
+        '<button class="p" data-a="exp" type="button">⬇ ভিডিও ডাউনলোড</button>' +
+        '<p class="n">ভিডিও যত সেকেন্ড, শর্টসও তত সেকেন্ড। মিউজিক নিজে থেকেই মিলে যাবে। ভয়েস দিলে "নিচের লেখা"-টাই পড়া হবে, আর ভিডিও ভয়েসের সমান লম্বা হবে।</p>';
+      pane.insertBefore(c, pane.firstChild);
+      const ans = c.querySelector('[data-a2=ans]');
+      ans.addEventListener('keydown', (e) => e.stopPropagation());
+      ans.addEventListener('input', () => { if (vApplyAnswer(ans.value)) { c.querySelectorAll('[data-v]').forEach((el) => { if (el.dataset.v !== 'vNews') el.value = S()[el.dataset.v] || ''; }); persist(); } vFitNote(); });
+      c.querySelectorAll('[data-v]').forEach((el) => {
+        el.addEventListener('input', () => { S()[el.dataset.v] = el.value; if (el.dataset.v === 'vNews') return; try { sceneCache(); } catch (e) {} vRebuild(); redraw(); vFitNote(); });
+        el.addEventListener('change', persist); el.addEventListener('keydown', (e) => e.stopPropagation());
+      });
+      c.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-a]'); if (!b) return; const a = b.dataset.a;
+        if (a === 'edit') editor({ after: () => { vRebuild(true); vStill(); vCard(); } });
+        else if (a === 'voice') { try { window.tfShowPane('voice'); } catch (x) {} }
+        else if (a === 'gem') vGemini();
+        else if (a === 'tts') { vRebuild(true); setTimeout(() => { try { window.tfShowPane('voice'); const g = D.getElementById('ttsGo'); if (g && !g.disabled) g.click(); } catch (x) {} }, 150); }
+        else if (a === 'thumb') { try { window.tfShowPane('thumb'); } catch (x) {} }
+        else if (a === 'exp') { try { vRebuild(true); exportVideo(); } catch (x) {} }
+      });
+    }
+    c.querySelectorAll('[data-v]').forEach((el) => { if (D.activeElement !== el) el.value = S()[el.dataset.v] || ''; });
+    const [a, b] = range(); const lt = c.querySelector('[data-t=len]'); if (lt) lt.textContent = mmss(b - a);
+    vFitNote();
+  }
+  // how much text fits the video: a news voice reads about 2.3 Bangla words a second (faster / slower with the Cartesia speed)
+  const WPS = () => { let sp = 1; try { sp = +TTS.cSpeed || 1; } catch (e) {} return 2.3 * sp; };
+  const vLen = () => { const [a, b] = range(); return Math.max(1, b - a); };
+  const words = (t) => String(t || '').replace(/[।,;:!?"“”'‘’()\-–—]/g, ' ').split(/\s+/).filter(Boolean).length;
+  function vPrompt() {
+    const L = Math.round(vLen()), N = Math.max(4, Math.round(L * WPS())), M = Math.max(1, Math.round(L / 4.5));
+    return 'নিচের খবরটা থেকে একটা ছোট ভিডিওর ভয়েস ওভার লিখুন।\n' +
+      '- ভিডিওর দৈর্ঘ্য ' + bn(L) + ' সেকেন্ড। পড়তে ঠিক এতক্ষণ লাগবে, তাই মোট প্রায় ' + bn(N) + ' শব্দ লিখুন (' + bn(Math.round(N * .9)) + ' থেকে ' + bn(Math.round(N * 1.05)) + ' শব্দের মধ্যে, এর বেশি কখনোই নয়)।\n' +
+      '- লেখাটা ' + bn(M) + 'টা লাইনে ভাগ করুন, প্রতি লাইনে একটা পূর্ণ, ছোট বাক্য। লাইনগুলো পর্দার নিচে দেখাবে আর ভয়েসে পড়া হবে।\n' +
+      '- সহজ, শুদ্ধ, টিভি সংবাদের ভাষা। তথ্য খবরের বাইরে যাবে না। সংখ্যা বাংলায়। ইমোজি, হ্যাশট্যাগ, তারকা চিহ্ন, নম্বর দেওয়া তালিকা নয়।\n' +
+      '- উত্তর ঠিক এই ছাঁচে দিন, আগে-পরে আর কিছু লিখবেন না:\n' +
+      'শিরোনাম: (৬ থেকে ১০ শব্দের আকর্ষণীয় শিরোনাম)\n' +
+      'মূল কথা: (২ থেকে ৪ শব্দ, ভিডিওর উপর বড় করে দেখাবে)\n' +
+      '(লাইন ১)\n(লাইন ২)\n…\n\n' +
+      'খবর:\n' + String(S().vNews || '').trim();
+  }
+  async function vGemini() {
+    if (!String(S().vNews || '').trim()) { say('আগে খবরটা পেস্ট করুন', 'warn'); const t = D.querySelector('#tfVidCard [data-v=vNews]'); if (t) t.focus(); return; }
+    const p = vPrompt(); let ok = false;
+    try { await navigator.clipboard.writeText(p); ok = true; } catch (e) { try { const t = D.createElement('textarea'); t.value = p; D.body.appendChild(t); t.select(); ok = D.execCommand('copy'); t.remove(); } catch (x) {} }
+    say(ok ? '✔ কপি হয়েছে — জেমিনিতে পেস্ট করে পাঠান, উত্তরটা এখানে পেস্ট করুন' : 'কপি করা যায়নি', ok ? 'ok' : 'bad');
+    try { if (typeof openGemini === 'function') openGemini(); else window.open('https://gemini.google.com/app', '_blank', 'noopener'); } catch (e) {}
+  }
+  // Gemini's answer → headline, words on the video, the lines below (and the voice)
+  function vApplyAnswer(t) {
+    const L = String(t || '').replace(/\r/g, '').split('\n').map((x) => x.replace(/^\s*(?:[-•*]+|[০-৯0-9]+[.)।]|\(লাইন[^)]*\))\s*/, '').replace(/[*#_`]/g, '').trim()).filter(Boolean);
+    if (!L.length) return false;
+    let top = null, mid = null; const body = [];
+    for (const x of L) {
+      const m1 = x.match(/^শিরোনাম\s*[:ঃ]\s*(.+)$/), m2 = x.match(/^মূল\s*কথা\s*[:ঃ]\s*(.+)$/);
+      if (m1) top = m1[1].trim(); else if (m2) mid = m2[1].trim(); else if (!/^(খবর|উত্তর|ভয়েস ওভার)\s*[:ঃ]?$/.test(x)) body.push(x);
+    }
+    if (!body.length && top == null) return false;
+    if (top != null) S().vTop = top; if (mid != null) S().vMid = mid; if (body.length) S().vBot = body.join('\n');
+    sceneCache(); vRebuild(true); try { vCard(); } catch (e) {} return true;
+  }
+  function vFitNote() {
+    const n = D.querySelector('#tfVidCard [data-t=fit]'); if (!n) return;
+    const w = words(S().vBot), sec = w / WPS(), L = vLen();
+    if (!w) { n.textContent = 'ভিডিও ' + bn(Math.round(L)) + ' সেকেন্ডের — জেমিনিকে প্রায় ' + bn(Math.round(L * WPS())) + ' শব্দ লিখতে বলা হবে।'; n.style.color = ''; return; }
+    const off = sec - L;
+    n.textContent = 'নিচের লেখা ' + bn(w) + ' শব্দ ≈ ' + bn(Math.round(sec)) + ' সেকেন্ড, ভিডিও ' + bn(Math.round(L)) + ' সেকেন্ড' + (off > L * .12 ? ' — লেখা একটু বেশি, ভয়েস ভিডিওর চেয়ে লম্বা হবে' : off < -L * .2 ? ' — লেখা একটু কম, ভয়েস আগে শেষ হবে' : ' — ঠিক আছে ✔');
+    n.style.color = Math.abs(off) > L * .15 ? '#E5391B' : '';
+  }
+  window.tfVidPrompt = vPrompt; window.tfVidAnswer = vApplyAnswer;
+  const sceneCache = () => { (scenes || []).forEach((x) => { x._caps = null; x._capSrc = null; }); };
+  window.tfVidCard = vCard;
   // a video given on the home screen ("ভিডিও দিয়ে শর্টস"): put it in, then open the editor
   window.tfBandVideoTake = async function () {
     try {
@@ -242,9 +422,12 @@
       const f = new File([r.data], r.name || 'clip.mp4', { type: r.type || 'video/mp4', lastModified: Math.round(r.mtime || Date.now()) });
       say('ভিডিও খোলা হচ্ছে…', 'info');
       const ok = await setBlob(f); if (!ok) return false;
-      S().on = true; persist();
-      // no news yet → after the video is set, the usual choice (write own news / take from the papers)
-      const after = () => { try { const noNews = !scenes.length && !String((D.getElementById('script') || {}).value || '').trim(); if (noNews && typeof window.tfStartScreen === 'function') window.tfStartScreen(); } catch (e) {} };
+      S().on = true;
+      // a video project: no news steps, no intro / ending card (the short is as long as the video)
+      const noNews = !scenes.length && !String((D.getElementById('script') || {}).value || '').trim();
+      if (noNews) { S().mode = 'video'; settings.intro = false; settings.outro = false; if (S().vTop == null) S().vTop = ''; }
+      persist();
+      const after = () => { try { if (vMode()) { vRebuild(true); vStill(); vCard(); try { window.tfShowPane('news'); } catch (e) {} } } catch (e) {} };
       setTimeout(() => { try { D.getElementById('tfStart') && D.getElementById('tfStart').remove(); editor({ after }); } catch (e) {} }, 300);
       say('✔ ভিডিও মাঝখানে বসানো হয়েছে — সময় আর অংশ ঠিক করে নিন', 'ok');
       return true;
@@ -255,7 +438,7 @@
   /* ---------- the editor ---------- */
   const css = D.createElement('style'); css.textContent = [
     '.tfBV .pv{position:relative;background:#0C0E12;border-radius:10px;overflow:hidden;user-select:none}',
-    '.tfBV canvas{display:block;width:100%;cursor:move}',
+    '.tfBV .pv canvas{display:block;max-width:100%;max-height:46vh;width:auto;height:auto;margin:0 auto;cursor:move}',
     '.tfBV .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}',
     '.tfBV .row label{display:flex;gap:6px;align-items:center;font-size:13px}',
     '.tfBV input[type=range]{flex:1;min-width:160px;accent-color:#E5391B}',
@@ -297,7 +480,7 @@
         '<div class="row"><span class="k">ভিডিওর শব্দ</span><input type="range" data-k="vol" min="0" max="200" step="5"><span class="t" data-t="vol"></span></div>' +
         '<div class="row"><span class="k">বক্তা বললে মিউজিক</span><input type="range" data-k="dm" min="0" max="100" step="5"><span class="t" data-t="dm"></span></div>' +
         '<div class="row"><span class="k">বক্তা বললে আমার ভয়েস</span><input type="range" data-k="dv" min="0" max="100" step="5"><span class="t" data-t="dv"></span></div></div>' +
-        '<div class="row"><button class="s" data-a="play">▶ চালিয়ে দেখুন</button><button class="s" data-a="mid">মাঝখানে আনুন</button><button class="s" data-a="full">পুরোটা</button>' +
+        '<div class="row"><button class="s" data-a="play">▶ চালিয়ে দেখুন</button><button class="s" data-a="mid">মাঝখানে আনুন</button><button class="s" data-a="full">পুরোটা</button><button class="s" data-a="fill" title="মাঝখানের পুরো জায়গা ভরে যাবে">১৬:৯ (জায়গা ভরাট)</button>' +
         '<label><input type="checkbox" data-k="txt"> ভিডিওর উপর মূল কথা</label><label><input type="checkbox" data-k="on"> চালু</label></div>' +
         '<div class="tx"><div class="row" style="margin-top:16px"><b style="font-size:14px;flex:1">লেখা — নিজের মতো বসান</b><select data-k="sc"></select></div>' +
         '<div class="row"><span class="k">উপরে</span><input type="text" data-x="top" placeholder=""></div>' +
@@ -311,13 +494,14 @@
       const rs = bd.querySelector('[data-k=s]'), re = bd.querySelector('[data-k=e]'), rz = bd.querySelector('[data-k=z]');
       rs.max = re.max = d.toFixed(1);
       const [a0, b0] = range(); rs.value = a0; re.value = b0;
+      if (!(s.ch > 0)) { const c1 = crop(); s.cx = c1.x; s.cy = c1.y; s.cw = c1.w; s.ch = c1.h; }   // from now on: free shape
       const c0 = crop(); rz.value = Math.round(((c0.w - .12) / Math.max(.001, c0.wMax - .12)) * 100);
       bd.querySelector('[data-k=txt]').checked = s.txt !== false; bd.querySelector('[data-k=on]').checked = s.on !== false;
       const lab = () => { const [a, b] = range(); bd.querySelector('[data-t=s]').textContent = mmss(a); bd.querySelector('[data-t=e]').textContent = mmss(b) + ' (' + mmss(b - a) + ')'; bd.querySelector('[data-t=z]').textContent = bn(Math.round(100 / (crop().w / crop().wMax))) + '%'; };
       const setT = (x) => { if (!vid.seeking) { try { vid.currentTime = x; } catch (e) {} } };
       rs.oninput = () => { s.s = +rs.value; if (+re.value - s.s < .3) { re.value = Math.min(d, s.s + .3); s.e = +re.value; } loopPlay = false; vid.pause(); setT(s.s); lab(); };
       re.oninput = () => { s.e = +re.value; if (s.e - +rs.value < .3) { rs.value = Math.max(0, s.e - .3); s.s = +rs.value; } loopPlay = false; vid.pause(); setT(Math.max(0, s.e - .05)); lab(); };
-      rz.oninput = () => { const c = crop(), cx = c.x + c.w / 2, cy = c.y + c.h / 2; s.cw = .12 + (c.wMax - .12) * (+rz.value / 100); const n = crop(); s.cx = cx - n.w / 2; s.cy = cy - n.h / 2; lab(); };
+      rz.oninput = () => { const c = crop(), cx = c.x + c.w / 2, cy = c.y + c.h / 2, k = c.h / c.w; const w = .12 + (c.wMax - .12) * (+rz.value / 100); s.cw = w; s.ch = w * k; s.cx = cx - w / 2; s.cy = cy - w * k / 2; const n = crop(); s.cx = n.x; s.cy = n.y; lab(); };
       // sound
       const rv = bd.querySelector('[data-k=vol]'), rm = bd.querySelector('[data-k=dm]'), rvv = bd.querySelector('[data-k=dv]');
       const slab = () => { bd.querySelector('[data-t=vol]').textContent = vol() <= 0 ? 'বন্ধ' : bn(Math.round(vol() * 100)) + '%'; bd.querySelector('[data-t=dm]').textContent = bn(Math.round(duckM() * 100)) + '%'; bd.querySelector('[data-t=dv]').textContent = bn(Math.round(duckV() * 100)) + '%'; };
@@ -338,27 +522,44 @@
         if (vid && !vid.paused) { const p = (vid.currentTime - A.a) / Math.max(.1, A.len); spg.fillStyle = '#E5391B'; spg.fillRect(p * W3 - 1, 0, 2, H3); }
         if (lbl) lbl.textContent = 'বক্তার কথা';
       };
-      const audAgain = () => { audSoon(); };
+      const audAgain = () => { audSoon(); if (vMode()) vRebuild(); };
       rs.addEventListener('change', audAgain); re.addEventListener('change', audAgain);
       loadAudio().then(() => { if (D.body.contains(spc)) spDraw(); });
       bd.querySelector('[data-k=txt]').onchange = (e) => { s.txt = e.target.checked; };
       bd.querySelector('[data-k=on]').onchange = (e) => { s.on = e.target.checked; };
       bd.querySelector('[data-a=mid]').onclick = () => { const c = crop(); s.cx = (1 - c.w) / 2; s.cy = (1 - c.h) / 2; };
-      bd.querySelector('[data-a=full]').onclick = () => { s.cw = 0; s.cx = null; s.cy = null; rz.value = 100; lab(); };
+      bd.querySelector('[data-a=full]').onclick = () => { s.cx = 0; s.cy = 0; s.cw = 1; s.ch = 1; rz.value = 100; lab(); persist(); redraw(); };
+      bd.querySelector('[data-a=fill]').onclick = () => { const c = crop(), cx = c.x + c.w / 2, cy = c.y + c.h / 2; const w = Math.min(1, (vh * BA) / vw), h = (w * vw / BA) / vh; s.cw = w * Math.min(1, c.w / w || 1); s.ch = s.cw * (h / w); s.cx = cx - s.cw / 2; s.cy = cy - s.ch / 2; const n = crop(); s.cx = n.x; s.cy = n.y; lab(); persist(); redraw(); };
       const pb = bd.querySelector('[data-a=play]');
       pb.onclick = () => { loopPlay = !loopPlay; if (loopPlay) { const [a] = range(); setT(a); previewSound(); vid.play().catch(() => {}); pb.textContent = '⏸ থামান'; } else { vid.pause(); pb.textContent = '▶ চালিয়ে দেখুন'; } };
       bd.querySelector('[data-a=up]').onclick = async () => { const f = await pick(); if (f) { loopPlay = false; if (await setBlob(f)) { say('✔ ভিডিও বদলানো হয়েছে', 'ok'); paint(); } } };
-      bd.querySelector('[data-a=del]').onclick = async () => { loopPlay = false; const k0 = s.key; await setBlob(null); if (k0) { try { await IDB.set('tfBV:' + k0, null); } catch (e) {} } s.on = false; s.key = ''; persist(); say('ভিডিও সরানো হয়েছে — আবার ছবি দেখাবে', 'ok'); paint(); };
+      bd.querySelector('[data-a=del]').onclick = async () => { loopPlay = false; const k0 = s.key; await setBlob(null); if (k0) { try { await IDB.set('tfBV:' + k0, null); } catch (e) {} } s.on = false; s.key = ''; if (s.mode === 'video') { s.mode = ''; vCard(); } persist(); say('ভিডিও সরানো হয়েছে — আবার ছবি দেখাবে', 'ok'); paint(); };
       bd.querySelector('[data-a=ok]').onclick = () => { persist(); close(); say('✔ মাঝখানের ভিডিও ঠিক করা হয়েছে', 'ok'); };
-      // drag the frame to move it; drag its corner to make it bigger / smaller
+      // free crop with the mouse: move it, pull any corner or side (any shape), or draw a new frame outside it
       let drag = null;
-      const pt = (e) => { const r = cv2.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; };
-      cv2.addEventListener('mousedown', (e) => { const p = pt(e), c = crop(); const corner = Math.abs(p.x - (c.x + c.w)) < .04 && Math.abs(p.y - (c.y + c.h)) < .06; drag = { p, c, corner }; e.preventDefault(); });
+      const pt = (e) => { const r = cv2.getBoundingClientRect(); return { x: cl((e.clientX - r.left) / r.width, 0, 1), y: cl((e.clientY - r.top) / r.height, 0, 1), rw: r.width, rh: r.height }; };
+      const hit = (p, c) => {
+        const tx = 12 / p.rw, ty = 12 / p.rh, L = Math.abs(p.x - c.x) < tx, R = Math.abs(p.x - (c.x + c.w)) < tx, T0 = Math.abs(p.y - c.y) < ty, B = Math.abs(p.y - (c.y + c.h)) < ty;
+        const inX = p.x > c.x - tx && p.x < c.x + c.w + tx, inY = p.y > c.y - ty && p.y < c.y + c.h + ty;
+        if (T0 && L) return 'nw'; if (T0 && R) return 'ne'; if (B && L) return 'sw'; if (B && R) return 'se';
+        if (T0 && inX) return 'n'; if (B && inX) return 's'; if (L && inY) return 'w'; if (R && inY) return 'e';
+        if (p.x > c.x && p.x < c.x + c.w && p.y > c.y && p.y < c.y + c.h) return 'move'; return 'new';
+      };
+      const CUR = { nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', move: 'move', new: 'crosshair' };
+      cv2.addEventListener('mousedown', (e) => { const p = pt(e), c = crop(); drag = { p, c, m: hit(p, c) }; e.preventDefault(); });
+      const MIN = .04;
       const mv = (e) => {
-        if (!drag) { const p = pt(e), c = crop(); cv2.style.cursor = Math.abs(p.x - (c.x + c.w)) < .04 && Math.abs(p.y - (c.y + c.h)) < .06 ? 'nwse-resize' : (p.x > c.x && p.x < c.x + c.w && p.y > c.y && p.y < c.y + c.h ? 'move' : 'crosshair'); return; }
-        const p = pt(e), dx = p.x - drag.p.x, dy = p.y - drag.p.y;
-        if (drag.corner) { s.cw = Math.max(.12, Math.min(drag.c.wMax, drag.c.w + Math.max(dx, dy * (drag.c.w / drag.c.h)))); s.cx = drag.c.x; s.cy = drag.c.y; rz.value = Math.round(((crop().w - .12) / Math.max(.001, drag.c.wMax - .12)) * 100); }
-        else { s.cx = drag.c.x + dx; s.cy = drag.c.y + dy; }
+        if (!drag) { cv2.style.cursor = CUR[hit(pt(e), crop())]; return; }
+        const p = pt(e), c = drag.c, m = drag.m, dx = p.x - drag.p.x, dy = p.y - drag.p.y;
+        let x0 = c.x, y0 = c.y, x1 = c.x + c.w, y1 = c.y + c.h;
+        if (m === 'move') { const nx = cl(c.x + dx, 0, 1 - c.w), ny = cl(c.y + dy, 0, 1 - c.h); x0 = nx; y0 = ny; x1 = nx + c.w; y1 = ny + c.h; }
+        else if (m === 'new') { x0 = Math.min(drag.p.x, p.x); x1 = Math.max(drag.p.x, p.x); y0 = Math.min(drag.p.y, p.y); y1 = Math.max(drag.p.y, p.y); if (x1 - x0 < MIN || y1 - y0 < MIN) return; }
+        else {
+          if (m.includes('w')) x0 = cl(c.x + dx, 0, x1 - MIN); if (m.includes('e')) x1 = cl(c.x + c.w + dx, x0 + MIN, 1);
+          if (m.includes('n')) y0 = cl(c.y + dy, 0, y1 - MIN); if (m.includes('s')) y1 = cl(c.y + c.h + dy, y0 + MIN, 1);
+        }
+        s.cx = x0; s.cy = y0; s.cw = x1 - x0; s.ch = y1 - y0;
+        const n = crop(); rz.value = Math.round(((n.w - .12) / Math.max(.001, n.wMax - .12)) * 100);
         lab();
       };
       const up = () => { if (drag) { drag = null; persist(); redraw(); } };
@@ -375,10 +576,20 @@
         g.strokeStyle = '#E5391B'; g.lineWidth = 3; g.strokeRect(c.x * W2, c.y * H2, c.w * W2, c.h * H2);
         g.strokeStyle = 'rgba(255,255,255,.35)'; g.lineWidth = 1;
         for (let i = 1; i < 3; i++) { g.beginPath(); g.moveTo((c.x + c.w * i / 3) * W2, c.y * H2); g.lineTo((c.x + c.w * i / 3) * W2, (c.y + c.h) * H2); g.stroke(); g.beginPath(); g.moveTo(c.x * W2, (c.y + c.h * i / 3) * H2); g.lineTo((c.x + c.w) * W2, (c.y + c.h * i / 3) * H2); g.stroke(); }
-        g.fillStyle = '#fff'; g.fillRect((c.x + c.w) * W2 - 14, (c.y + c.h) * H2 - 14, 14, 14);
-        g.font = '600 15px sans-serif'; g.fillStyle = 'rgba(255,255,255,.9)'; g.fillText('লাল ফ্রেমের ভেতরের অংশ ভিডিওতে দেখাবে · টেনে সরান, কোণা টেনে বড়-ছোট করুন', 12, H2 - 12);
+        const hs = Math.max(10, Math.round(W2 / 70)); g.fillStyle = '#fff';
+        [[c.x, c.y], [c.x + c.w, c.y], [c.x, c.y + c.h], [c.x + c.w, c.y + c.h], [c.x + c.w / 2, c.y], [c.x + c.w / 2, c.y + c.h], [c.x, c.y + c.h / 2], [c.x + c.w, c.y + c.h / 2]].forEach(([hx, hy]) => g.fillRect(hx * W2 - hs / 2, hy * H2 - hs / 2, hs, hs));
+        g.font = '600 ' + Math.max(13, Math.round(W2 / 64)) + 'px sans-serif'; g.fillStyle = 'rgba(255,255,255,.9)'; g.fillText('লাল ফ্রেমের ভেতরের অংশ দেখাবে · ভেতরে টেনে সরান · কোণা/পাশ টেনে যেকোনো মাপ · বাইরে টেনে নতুন ফ্রেম', 12, H2 - 12);
         raf = requestAnimationFrame(tick);
       };
+      if (vMode()) {
+        bd.querySelector('.tx').innerHTML = '<div class="row" style="margin-top:16px"><b style="font-size:14px;flex:1">লেখা — পুরো ভিডিওর জন্য</b></div>' +
+          '<div class="row"><span class="k">উপরে</span><input type="text" data-x="top" placeholder="উপরের শিরোনাম"></div>' +
+          '<div class="row"><span class="k">ভিডিওর উপর</span><input type="text" data-x="mid" placeholder="ইচ্ছা হলে — ফাঁকা রাখলে কিছু দেখাবে না"></div>' +
+          '<div class="row"><span class="k">নিচে</span><textarea data-x="bot" rows="3" placeholder="প্রতি লাইন আলাদা করে আসবে"></textarea></div>';
+        const map = { top: 'vTop', mid: 'vMid', bot: 'vBot' };
+        bd.querySelectorAll('.tx [data-x]').forEach((el) => { el.value = S()[map[el.dataset.x]] || ''; el.addEventListener('input', () => { S()[map[el.dataset.x]] = el.value; sceneCache(); vRebuild(); redraw(); }); el.addEventListener('change', persist); el.addEventListener('keydown', (e) => e.stopPropagation()); });
+        lab(); setT(range()[0]); tick(); return;
+      }
       // texts of one scene at a time; choosing a scene also shows it on the preview
       const list = (typeof scenes !== 'undefined' ? scenes : []).filter((x) => !x.special);
       const sel = bd.querySelector('[data-k=sc]');

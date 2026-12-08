@@ -290,8 +290,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          busy() { gh run list -R "$GITHUB_REPOSITORY" -w live-news.yml -L 15 --json databaseId,status \
-                     -q "[.[] | select(.status != \"completed\" and .databaseId != ${GITHUB_RUN_ID})] | length" 2>/dev/null || echo 0; }
+          # a run that has been waiting / running for more than 25 minutes is stuck on GitHub's side:
+          # it is cancelled and does not count, so one stuck run can never stop the chain again
+          stale() { gh run list -R "$GITHUB_REPOSITORY" -w live-news.yml -L 30 --json databaseId,status,createdAt \
+                     -q "[.[] | select(.status != \"completed\" and .databaseId != ${GITHUB_RUN_ID} and ((.createdAt | fromdateiso8601) < (now - 1500))) | .databaseId] | .[]" 2>/dev/null; }
+          for id in $(stale); do echo "Cancelling stuck run $id"; gh run cancel "$id" -R "$GITHUB_REPOSITORY" || true; done
+          busy() { gh run list -R "$GITHUB_REPOSITORY" -w live-news.yml -L 15 --json databaseId,status,createdAt \
+                     -q "[.[] | select(.status != \"completed\" and .databaseId != ${GITHUB_RUN_ID} and ((.createdAt | fromdateiso8601) >= (now - 1500)))] | length" 2>/dev/null || echo 0; }
           if [ "$(busy)" -gt 0 ]; then echo "Another collection is already running or waiting"; exit 0; fi
           wait=$(( 600 - ($(date +%s) - START) )); [ "$wait" -lt 30 ] && wait=30
           echo "Next collection in ${wait}s"; sleep "$wait"
